@@ -52,3 +52,10 @@ was multi-view pointing (photo + other views of the same scene). No clip shows v
 - [x] app.js: one `in3d` rule, `addOrdered` for all ordered paths, `intInput` reads limits from index.html, `fail()` for user errors (not console errors), masks tinted at preview size and decoded in parallel, texture uploaded only while the 3D scene shows, no stored `surfaceMat`, box sign pattern written out
 - [x] server.py: one media count, one decoded copy per request (two while a video is stacked), boolean mask without int64 temporary
 - [x] e2e.py: ROOT path, `click_at`, no console-error workarounds; smoke + e2e (8B, 4B) pass on spark3
+
+## 2026-12-07: depth progress bar
+
+- [x] server.py: `Progress` streamer counts new tokens; `GET /api/progress` (no lock)
+- [x] app: `<progress id="depthBar">` under the status; `showProgress` polls each 0.5 s, 12 tokens per depth point, matched by `max_new_tokens`
+- [x] smoke.sh: progress equals the depth grid's `new_tokens`; e2e.py: bar fills to >= 0.5 and hides
+- [x] Verified on spark3: smoke + e2e on 8B and 4B pass; docs, README, CLAUDE.md, user guide updated

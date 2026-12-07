@@ -2,7 +2,7 @@
 
 Runs [allenai/Molmo3-8B](https://huggingface.co/allenai/Molmo3-8B) and [allenai/Molmo3-4B](https://huggingface.co/allenai/Molmo3-4B)
 locally and shows their 2D/3D outputs in a Three.js scene. Input: one image, 2–5 images of one scene (multi-view), or one video.
-Full documentation: `docs/index.html`. Model background: the Ai2 blog post [Molmo 3](https://allenai.org/blog/molmo3).
+Full documentation: `docs/index.html`. User guide with examples: `docs/USER_GUIDE.md`. Model background: the Ai2 blog post [Molmo 3](https://allenai.org/blog/molmo3).
 
 ## GPU node (spark3)
 
@@ -49,6 +49,8 @@ names it (under the global lock) and stays loaded. `MODELS` in `server.py` pins 
 4B `59552be…`), which also pins the remote model code that `trust_remote_code` runs. There is no `--revision` flag.
 
 ## API
+
+`GET /api/progress`: `{"tokens", "max_new_tokens"}` of the running (or last) generation; it does not wait for the lock. The app uses it for the depth progress bar (12 tokens per depth point).
 
 `POST /api/generate` (multipart): `image` (repeat it for 1–5 images, in order), `prompt`, optional `model` (`8B` or `4B`),
 optional `points` (JSON list of `{x_norm, y_norm, mm_ix?, time?}`, rendered as a point tag at `{points}` in the prompt;

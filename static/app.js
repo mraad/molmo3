@@ -168,7 +168,9 @@ function runTask() {
 function detectDepth() {
   const n = intInput('grid');
   const model = $('model').value;  // both requests go to one model, even if the list changes meanwhile
+  const bar = $('depthBar');
   return busy(`Detecting depth (${state.fovKnown ? '' : 'FoV, then '}${n}×${n} points)`, async () => {
+    bar.removeAttribute('value'); bar.hidden = false;  // no value: the bar moves without a fraction until the grid starts
     // FoV is per image (reset on upload), so ask for it only once.
     let fovDoc = { seconds: 0, text: 'known' };
     if (!state.fovKnown) {
@@ -177,7 +179,10 @@ function detectDepth() {
     }
     const grid = [];
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) grid.push({ x_norm: (i + 0.5) / n, y_norm: (j + 0.5) / n });
-    const doc = await callModel(PRESETS.depthPts[1], { points: grid, maxTokens: 64 + n * n * 24, firstOnly: true, model });
+    const maxTokens = 64 + n * n * 24;
+    const poll = setInterval(() => showProgress(bar, maxTokens, n * n), 500);
+    const doc = await callModel(PRESETS.depthPts[1], { points: grid, maxTokens, firstOnly: true, model })
+      .finally(() => clearInterval(poll));
     // Points come back sorted by position, not input order, so use the returned coordinates as-is.
     const el = (doc.multi_modal || []).find((e) => e.type === 'points_3d');
     const depth = (el?.coordinates || []).filter((c) => c.depth > 0).map((c) => ({ u: c.x_norm, v: c.y_norm, d: c.depth }));
@@ -188,7 +193,16 @@ function detectDepth() {
     $('answer').textContent = `${state.fovKnown ? '' : 'Assumed '}FoV ${state.hfov.toFixed(1)}° × ${state.vfov.toFixed(1)}° (${fovDoc.text})\n` +
       `${state.depth.length}/${n * n} depth samples, ${Math.min(...ds).toFixed(2)}–${Math.max(...ds).toFixed(2)} m`;
     status(`Depth done in ${(fovDoc.seconds + doc.seconds).toFixed(1)}s (${doc.model}).`);
-  });
+  }).finally(() => { bar.hidden = true; });
+}
+
+// Depth grid progress from the server's token count: each depth point takes 12 tokens (64 points: 768 tokens, 8B and 4B).
+async function showProgress(bar, maxTokens, points) {
+  const p = await fetch('/api/progress').then((r) => r.json()).catch(() => null);
+  if (p?.max_new_tokens !== maxTokens) return;  // another request, or the grid has not started yet
+  const done = Math.min(points, Math.floor(p.tokens / 12));
+  bar.value = done / points;
+  if (!bar.hidden) status(`Detecting depth: ${done} of ${points} points…`);
 }
 
 // ---------- geometry helpers ----------

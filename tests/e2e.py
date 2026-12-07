@@ -86,7 +86,11 @@ with sync_playwright() as p:
 
     run("point", "spoon", expect="^points spoon")  # before depth: must move onto the surface once depth exists
     assert pg.evaluate(LABELS) == [""], "a distance label without any depth"
+    # Record the largest progress bar value while depth runs; the bar must fill and hide at the end.
+    pg.evaluate("window.maxBar = 0; window.barPoll = setInterval(() => { const b = document.getElementById('depthBar'); if (b.hasAttribute('value')) maxBar = Math.max(maxBar, b.value); }, 200)")
     pg.fill("#grid", "6.25"); run(None, done="Depth done", expect="36/36")
+    assert pg.evaluate("clearInterval(barPoll), maxBar") >= 0.5, "the depth progress bar did not fill"
+    assert pg.evaluate("document.getElementById('depthBar').hidden"), "the depth progress bar did not hide"
     assert pg.evaluate(ON_SURFACE) < 1e-6, "point not re-placed on the depth surface"
     # A depth answer without samples must keep the previous depth, not leave the mesh without samples.
     before = pg.evaluate("app.state.depth.length")

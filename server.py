@@ -28,6 +28,7 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from transformers import AutoModelForImageTextToText, AutoProcessor
+from transformers.generation.streamers import BaseStreamer
 
 # key -> (repo, commit). The commit pins the weights and the remote code that trust_remote_code runs.
 MODELS = {
@@ -69,6 +70,25 @@ def load(name):
 
 load(args.model)
 app = FastAPI()
+# The running (or last) generation, read by /api/progress without the lock. shortcut: one global counter, which is
+# right while the lock runs one generation at a time; a client matches max_new_tokens to tell its own request.
+progress = {"tokens": 0, "max_new_tokens": 0}
+
+
+class Progress(BaseStreamer):
+    """Counts new tokens into `progress`. generate() puts the prompt once, then one token per step."""
+    def __init__(self, max_new_tokens):
+        self.prompt = True
+        progress.update(tokens=0, max_new_tokens=max_new_tokens)
+
+    def put(self, value):
+        if self.prompt:
+            self.prompt = False
+        else:
+            progress["tokens"] += 1
+
+    def end(self):
+        pass
 
 
 def rgb(im):
@@ -184,7 +204,7 @@ def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model
         inputs = processor.apply_chat_template([message], tokenize=True, **sent).to(device)
         with torch.inference_mode():
             out = net.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
-                               return_dict_in_generate=True)
+                               return_dict_in_generate=True, streamer=Progress(max_new_tokens))
         ids = out.sequences[0, inputs["input_ids"].shape[1]:]
         doc = decode(processor, ids, out.grounding[0], media, intrinsics)
         secs = time.time() - t
@@ -194,6 +214,12 @@ def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model
     doc.update(model=model, prompt=prompt, image_size=list(size0), seconds=round(secs, 2), new_tokens=int(ids.shape[0]))
     print(f"{secs:6.1f}s {ids.shape[0]:4d} tok  {model} {len(image)} {kind}  {prompt[:80]!r}", flush=True)
     return Response(json.dumps(doc, default=float), media_type="application/json")
+
+
+@app.get("/api/progress")
+def get_progress():
+    """New tokens of the running generation (or of the last one), and its max_new_tokens."""
+    return progress
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"), html=True))
