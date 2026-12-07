@@ -5,7 +5,7 @@ set -euo pipefail
 URL=${URL:-http://127.0.0.1:8000/api/generate}
 MODEL=${MODEL:-8B}
 cd "$(dirname "$0")"
-OUT=results; [ "$MODEL" = 8B ] || OUT=results/$MODEL
+[ "$MODEL" = 8B ] && OUT=${OUT:-results} || OUT=${OUT:-results/$MODEL}  # OUT: another folder, e.g. for another node
 mkdir -p "$OUT"
 IMG=test-images/sk_coffee.png
 

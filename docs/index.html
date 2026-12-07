@@ -212,7 +212,7 @@ The app appends the known FoV to the 3D box prompt, for example <code>Find the 3
 <h2 id="requirements">3. Requirements</h2>
 <table>
   <tr><th>Item</th><th>Requirement</th></tr>
-  <tr><td>Hardware</td><td>NVIDIA GPU (CUDA), or Apple silicon (MPS), or CPU. Tested on two nodes: <code>spark3</code> (NVIDIA DGX Spark, GB10 GPU, aarch64, 121 GB unified memory, driver 580.196.07, CUDA 13.0) and an Apple M4 Max with 128 GB memory.</td></tr>
+  <tr><td>Hardware</td><td>NVIDIA GPU (CUDA), or Apple silicon (MPS), or CPU. Tested on three nodes: <code>spark3</code> (NVIDIA DGX Spark, GB10 GPU, aarch64, 121 GB unified memory, driver 580.196.07, CUDA 13.0), <code>gc6</code> (8 × NVIDIA RTX PRO 6000 Blackwell Server Edition, 96 GB each, x86_64, driver 595.58.03, CUDA 13.2; the server uses one GPU) and an Apple M4 Max with 128 GB memory. The batch benchmark (<a href="#res-batch">7.4</a>) also ran on <code>gc1</code> (4 × the same RTX PRO 6000).</td></tr>
   <tr><td>Memory</td><td>About 17 GB (8B) or 10 GB (4B) for the bf16 weights. About 27 GB when the two models are loaded. On CPU the server uses fp32 (unverified size, more than bf16).</td></tr>
   <tr><td>Disk</td><td>35 GB (8B) and 19.5 GB (4B) for the fp32 downloads in the Hugging Face cache.</td></tr>
   <tr><td>Python</td><td>3.11 or 3.12 (<code>requires-python = "&gt;=3.11,&lt;3.13"</code>).</td></tr>
@@ -264,6 +264,24 @@ The app appends the known FoV to the 3D box prompt, for example <code>Find the 3
 loading allenai/Molmo3-8B on mps (torch.bfloat16)
 loaded in &lt;N&gt;s</code></pre>
 <p>Each request then writes one log line: seconds, new tokens, the model key, the number of images or video frames, and the start of the prompt.</p>
+
+<h3 id="install-aws">4.5 Server on an AWS GPU node (gc6)</h3>
+<p>The nodes gc1 and gc6 are AWS GPU nodes (x86_64, RTX PRO 6000). The same server runs there, with two changes: unset <code>LD_LIBRARY_PATH</code>, and put the weights on the large disk.</p>
+<p class="caution">Start the server with <code>env -u LD_LIBRARY_PATH</code>. If you do not, <code>import torch</code> stops and does not continue (see <a href="#troubleshooting">8</a>).</p>
+<ol>
+  <li>On the workstation, copy the project to the node:
+<pre><code>rsync -a --exclude .git --exclude results --exclude .DS_Store --exclude .claude ./ gc6:molmo3/</code></pre></li>
+  <li>Start the server in a tmux session:
+<pre><code>ssh gc6 'cd ~/molmo3 &amp;&amp; mkdir -p logs &amp;&amp; tmux new-session -d -s molmo3 \
+  "env -u LD_LIBRARY_PATH PATH=\$HOME/.local/bin:\$PATH HF_HOME=/opt/dlami/nvme/molmo3-hf ./server.py 2&gt;&amp;1 | tee logs/server.log"'</code></pre></li>
+  <li>Wait for the log line <code>loaded in &lt;N&gt;s</code>. On gc6, the first start with 8B took 18 s, and the first load of 4B took 11 s.</li>
+  <li>Start a tunnel. If port 8000 is in use (for example by the spark3 tunnel), use port 8001: <code>ssh -N -L 8001:127.0.0.1:8000 gc6</code>.</li>
+  <li>Run the smoke test against the node:
+<pre><code>URL=http://127.0.0.1:8001/api/generate OUT=results/gc6 ./smoke.sh
+URL=http://127.0.0.1:8001/api/generate MODEL=4B OUT=results/gc6/4B ./smoke.sh</code></pre></li>
+  <li>Stop the server: <code>ssh gc6 tmux kill-session -t molmo3</code>. Stop the tunnel.</li>
+</ol>
+<p>The server uses one GPU (<code>cuda</code>, which is GPU 0), also on a node with 8 GPUs.</p>
 
 <h2 id="configuration">5. Configuration</h2>
 <h3 id="cfg-server">5.1 Server flags</h3>
@@ -538,7 +556,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <li>Stop the server.</li>
 </ol>
 <p><code>smoke.sh</code> writes each answer to a temporary file first. It replaces the saved result only when the request succeeds and the answer is valid JSON from the expected model. If a case fails, the previous result stays.</p>
-<p><code>smoke.sh</code> sends its requests to the URL in the environment variable <code>URL</code> (default <code>http://127.0.0.1:8000/api/generate</code>). The environment variable <code>MODEL</code> selects the model key (default <code>8B</code>).</p>
+<p><code>smoke.sh</code> sends its requests to the URL in the environment variable <code>URL</code> (default <code>http://127.0.0.1:8000/api/generate</code>). The environment variable <code>MODEL</code> selects the model key (default <code>8B</code>). The environment variable <code>OUT</code> sets the results folder (default <code>results/</code>, or <code>results/MODEL/</code>). Use it for a different node, so that the results of the main node stay.</p>
 <p><code>smoke.sh</code> checks these conditions:</p>
 <ul>
   <li>After the depth grid, <code>GET /api/progress</code> gives the token count of that answer (<code>new_tokens</code>) and its <code>max_new_tokens</code>.</li>
@@ -570,28 +588,31 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 
 <h2 id="results">7. Results</h2>
 <h3 id="res-smoke">7.1 Smoke test timings</h3>
-<p>Recorded by <code>smoke.sh</code> with the default <code>--max-crops 8</code>, bf16 on both nodes. The first 11 cases use <code>sk_coffee.png</code> (600×400 px). The last two cases use the stereo pair <code>sk_motorcycle_left.png</code> and <code>sk_motorcycle_right.png</code> (741×500 px each).</p>
+<p>Recorded by <code>smoke.sh</code> with the default <code>--max-crops 8</code>, bf16 on all nodes. The first 11 cases use <code>sk_coffee.png</code> (600×400 px). The last two cases use the stereo pair <code>sk_motorcycle_left.png</code> and <code>sk_motorcycle_right.png</code> (741×500 px each).</p>
 <ul>
   <li>spark3 (GB10, CUDA): 2026-12-07, through the SSH tunnel. Sources: <code>results/*.json</code> (8B) and <code>results/4B/*.json</code> (4B).</li>
+  <li>gc6 (RTX PRO 6000, CUDA): 2026-12-07, through an SSH tunnel on local port 8001. Sources: <code>results/gc6/*.json</code> (8B) and <code>results/gc6/4B/*.json</code> (4B).</li>
   <li>M4 Max (MPS): 2026-12-06, 8B only, before the multi-view and video cases were added. Source: <code>results/m4max/*.json</code>.</li>
 </ul>
 <table>
-  <tr><th>Case</th><th>spark3 8B time (s)</th><th>spark3 4B time (s)</th><th>M4 Max 8B time (s)</th><th>New tokens (spark3 8B / 4B if different)</th><th>Element types</th></tr>
-  <tr><td>caption</td><td class="n">15.06</td><td class="n">7.90</td><td class="n">14.19</td><td class="n">156 / 131</td><td>text only</td></tr>
-  <tr><td>point</td><td class="n">1.73</td><td class="n">1.15</td><td class="n">2.72</td><td class="n">16</td><td>points</td></tr>
-  <tr><td>count</td><td class="n">2.62</td><td class="n">1.73</td><td class="n">3.38</td><td class="n">26</td><td>points</td></tr>
-  <tr><td>segment</td><td class="n">1.46</td><td class="n">0.99</td><td class="n">2.43</td><td class="n">13</td><td>segmentation</td></tr>
-  <tr><td>depthobj</td><td class="n">2.72</td><td class="n">1.79</td><td class="n">3.53</td><td class="n">27</td><td>points_3d</td></tr>
-  <tr><td>normal</td><td class="n">3.46</td><td class="n">2.24</td><td class="n">4.24</td><td class="n">35</td><td>points_normal</td></tr>
-  <tr><td>fov</td><td class="n">2.10</td><td class="n">1.39</td><td class="n">3.05</td><td class="n">20</td><td>camera_intrinsics</td></tr>
-  <tr><td>box3d</td><td class="n">8.50</td><td class="n">5.44</td><td class="n">8.50</td><td class="n">91</td><td>bounding_boxes_3d, camera_intrinsics</td></tr>
-  <tr><td>afford</td><td class="n">2.27</td><td class="n">1.50</td><td class="n">3.22</td><td class="n">22</td><td>points</td></tr>
-  <tr><td>dopoints</td><td class="n">8.22</td><td class="n">4.92</td><td class="n">8.57</td><td class="n">88 / 82</td><td>dopoints ×2</td></tr>
-  <tr><td>depthgrid (8×8 = 64 points)</td><td class="n">70.50</td><td class="n">44.95</td><td class="n">71.27</td><td class="n">768</td><td>points_3d</td></tr>
-  <tr><td>multiview (2 images)</td><td class="n">3.71</td><td class="n">2.53</td><td>—</td><td class="n">29</td><td>points ×2</td></tr>
-  <tr><td>video (2 frames)</td><td class="n">1.92</td><td class="n">1.23</td><td>—</td><td class="n">20</td><td>video_tracks</td></tr>
+  <tr><th>Case</th><th>spark3 8B (s)</th><th>spark3 4B (s)</th><th>gc6 8B (s)</th><th>gc6 4B (s)</th><th>M4 Max 8B (s)</th><th>New tokens (8B / 4B if different)</th><th>Element types</th></tr>
+  <tr><td>caption</td><td class="n">14.96</td><td class="n">7.88</td><td class="n">4.58</td><td class="n">3.05</td><td class="n">14.19</td><td class="n">156 / 131</td><td>text only</td></tr>
+  <tr><td>point</td><td class="n">1.72</td><td class="n">1.17</td><td class="n">0.46</td><td class="n">0.43</td><td class="n">2.72</td><td class="n">16</td><td>points</td></tr>
+  <tr><td>count</td><td class="n">2.62</td><td class="n">1.76</td><td class="n">0.68</td><td class="n">0.64</td><td class="n">3.38</td><td class="n">26</td><td>points</td></tr>
+  <tr><td>segment</td><td class="n">1.48</td><td class="n">1.00</td><td class="n">0.40</td><td class="n">0.36</td><td class="n">2.43</td><td class="n">13</td><td>segmentation</td></tr>
+  <tr><td>depthobj</td><td class="n">2.73</td><td class="n">1.82</td><td class="n">0.71</td><td class="n">0.68</td><td class="n">3.53</td><td class="n">27</td><td>points_3d</td></tr>
+  <tr><td>normal</td><td class="n">3.46</td><td class="n">2.29</td><td class="n">0.91</td><td class="n">0.85</td><td class="n">4.24</td><td class="n">35</td><td>points_normal</td></tr>
+  <tr><td>fov</td><td class="n">2.10</td><td class="n">1.41</td><td class="n">0.54</td><td class="n">0.51</td><td class="n">3.05</td><td class="n">20</td><td>camera_intrinsics</td></tr>
+  <tr><td>box3d</td><td class="n">8.52</td><td class="n">5.56</td><td class="n">2.18</td><td class="n">2.13</td><td class="n">8.50</td><td class="n">91</td><td>bounding_boxes_3d, camera_intrinsics</td></tr>
+  <tr><td>afford</td><td class="n">2.30</td><td class="n">1.53</td><td class="n">0.60</td><td class="n">0.56</td><td class="n">3.22</td><td class="n">22</td><td>points</td></tr>
+  <tr><td>dopoints</td><td class="n">8.23</td><td class="n">5.03</td><td class="n">2.11</td><td class="n">1.90</td><td class="n">8.57</td><td class="n">88 / 82</td><td>dopoints ×2</td></tr>
+  <tr><td>depthgrid (8×8 = 64 points)</td><td class="n">70.80</td><td class="n">46.09</td><td class="n">17.76</td><td class="n">17.36</td><td class="n">71.27</td><td class="n">768</td><td>points_3d</td></tr>
+  <tr><td>multiview (2 images)</td><td class="n">3.70</td><td class="n">2.57</td><td class="n">0.89</td><td class="n">0.84</td><td>—</td><td class="n">29</td><td>points ×2</td></tr>
+  <tr><td>video (2 frames)</td><td class="n">1.92</td><td class="n">1.26</td><td class="n">0.51</td><td class="n">0.50</td><td>—</td><td class="n">20</td><td>video_tracks</td></tr>
 </table>
-<p>On spark3, the 4B model takes about 0.6 to 0.7 of the 8B time for the same number of tokens. The depth grid took 44.95 s with 4B and 70.50 s with 8B (12 tokens per point).</p>
+<p>On spark3, the 4B model takes about 0.6 to 0.7 of the 8B time for the same number of tokens. The depth grid took 46.09 s with 4B and 70.80 s with 8B (12 tokens per point).</p>
+<p>gc6 is about 4 times faster than spark3 with 8B (depth grid 17.76 s). On gc6 the 4B model is not much faster than 8B (depth grid 17.36 s). The RTX PRO 6000 reads the weights fast, so a fixed cost for each generation step sets the time, not the model size (assumption, not profiled).</p>
+<p>The gc6 answers have the same text, tokens and element types as the spark3 answers in 3 of 13 cases per model. In the other cases, only numbers differ slightly (bf16 numerics differ between GPU types): confidences in the fourth digit, some depth grid values by 0.01 to 0.02 m, a few mask edge pixels, the box rotation by less than 0.001.</p>
 <p>The M4 Max caption has 160 tokens. Nine of the 11 single-image 8B answers are identical on the two nodes. The caption and the box answer differ slightly (bf16 numerics differ between CUDA and MPS). See <a href="#res-fov">7.2</a> for the box. The 4B model, the multi-view case and the video case were not run on the M4 Max.</p>
 <p>Start and load times on spark3:</p>
 <table>
@@ -636,9 +657,37 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td>Multi-view point in image 2 (x_norm, y_norm)</td><td>0.6519, 0.3125</td><td>0.6519, 0.3125</td><td><code>multiview.json</code></td></tr>
 </table>
 
+<h3 id="res-batch">7.4 Batched depth grid and more GPUs</h3>
+<p>Token generation reads all model weights once for each new token. Thus the memory bandwidth of the GPU sets the speed of one request. Two ways can make the depth grid faster:</p>
+<ul>
+  <li><strong>Batching</strong>: split the N² points into chunks and generate all chunks in one <code>generate</code> call on one GPU. The processor accepts a list of conversations and pads them on the left. A batch costs little more time than one chunk.</li>
+  <li><strong>More GPUs</strong>: put one model copy on each GPU and give each GPU its chunks.</li>
+</ul>
+<p>Splitting one model across GPUs (<code>device_map="auto"</code>) puts layers on different GPUs that run one after the other. It does not make one request faster, so it was not measured.</p>
+<p>Measured with <code>tests/bench_depth.py</code> on 2026-12-07: 8B, 8×8 = 64 points, <code>sk_coffee.png</code>. The times are for <code>generate</code> and decoding only. "Change" compares the depths with the single request, point by point (relative difference, median / maximum).</p>
+<table>
+  <tr><th>Setup</th><th>spark3, 1 × GB10 (s)</th><th>gc1, RTX PRO 6000 (s)</th><th>Speed-up on gc1</th><th>Speed-up vs spark3, 1 request</th><th>Change on gc1</th></tr>
+  <tr><td>1 GPU, 1 request (the app now)</td><td class="n">70.1</td><td class="n">17.3</td><td class="n">1.0</td><td class="n">4.1</td><td>—</td></tr>
+  <tr><td>1 GPU, 4 chunks of 16, batched</td><td class="n">19.4</td><td class="n">4.7</td><td class="n">3.7</td><td class="n">15</td><td>0.059 / 0.180</td></tr>
+  <tr><td>1 GPU, 8 chunks of 8, batched</td><td class="n">12.8</td><td class="n">2.9</td><td class="n">5.9</td><td class="n">24</td><td>0.120 / 0.295</td></tr>
+  <tr><td>4 GPUs, 1 chunk of 16 on each</td><td>—</td><td class="n">4.5</td><td class="n">3.9</td><td class="n">16</td><td>0.068 / 0.218</td></tr>
+  <tr><td>4 GPUs, 2 chunks of 8 batched on each</td><td>—</td><td class="n">2.6</td><td class="n">6.7</td><td class="n">27</td><td>0.115 / 0.302</td></tr>
+</table>
+<p>Other measurements on spark3: the same chunks one after the other took 70.6 s (4 chunks), 72.5 s (8 chunks) and 81.7 s (16 chunks). 16 chunks of 4, batched, took 12.5 s, the same as 8 chunks. The depth change of the 4 and 8 chunks on spark3 was 0.048 / 0.190 and 0.109 / 0.302. Peak GPU memory with 8B was 21.4 GB.</p>
+<p>Results:</p>
+<ul>
+  <li>Batching gives most of the speed-up. 4 chunks batched on 1 GPU (4.7 s) are almost as fast as 4 chunks on 4 GPUs (4.5 s). More GPUs add 5 to 13 % for one user.</li>
+  <li>The depths change because of the chunks, not because of the batch. On spark3, the 4 chunks gave the same change from one request when they ran batched and one after the other. With 8 chunks, padding in the batch changed 19 of 64 values slightly.</li>
+  <li>Smaller chunks change the depths more. There is no ground truth for this image, so this project does not know which result is nearer to the truth.</li>
+  <li>More GPUs help when more than one user sends requests: one server with one model copy on each GPU. The server does not do this now.</li>
+</ul>
+<p>Recommendation: if the depth grid must be faster, batch 4 chunks on one GPU. On gc1 that gives 64 points in 4.7 s, against 70.1 s on spark3 now. This is not built (see <a href="#limitations">9</a>).</p>
+
 <h2 id="troubleshooting">8. Troubleshooting</h2>
 <table>
   <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>On an AWS GPU node (gc1, gc6), the server or <code>import torch</code> stops and does not continue after <code>Invalid handle. Cannot load symbol cublasLtGetVersion</code>. The GPUs show 0 MiB used.</td><td>The system <code>LD_LIBRARY_PATH</code> puts the CUDA libraries of <code>/usr/local/cuda</code> before the CUDA libraries of the torch wheel.</td><td>Start the server with <code>env -u LD_LIBRARY_PATH</code> (see <a href="#install-aws">4.5</a>).</td></tr>
+  <tr><td>The weight download stops: no space left on the device</td><td>The home disk is too small for the weights (35 GB for 8B). On gc1, the home disk had 32 GB free.</td><td>Set <code>HF_HOME</code> to a large disk, for example <code>/opt/dlami/nvme/molmo3-hf</code>.</td></tr>
   <tr><td>Every answer is <code>&lt; 9 9 9 ...</code></td><td>Wrong transformers version (for example 5.26).</td><td>Delete the cached uv environment. Run <code>./server.py</code> again. Do not change the pins.</td></tr>
   <tr><td>Import error after a package update</td><td>A newer transitive package (for example <code>kernels</code>) is not compatible with transformers 5.5.3.</td><td>Delete the cached uv environment. Keep <code>exclude-newer</code>.</td></tr>
   <tr><td>HTTP 400 <code>not an image: …</code></td><td>Pillow cannot open the upload, or the file is truncated.</td><td>Send a complete PNG or JPEG file.</td></tr>
@@ -684,6 +733,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <li>Trajectory is unverified. The model card gives no trajectory prompt. Six phrasings returned single points, not an ordered trace.</li>
   <li>The app shows the DoPoints motion codes raw. The technical report (page 51) gives their meaning: a flag, then a unit motion (dx, dy, dz). The app does not draw the motion.</li>
   <li>The depth surface comes from at most 12×12 = 144 depth samples. It does not show fine detail.</li>
+  <li>The server sends the depth grid as one request and runs one generation at a time on one GPU. Batched chunks (3.7 to 5.9 times faster, see <a href="#res-batch">7.4</a>) are measured only, not built. The server does not use more than one GPU.</li>
   <li>The 3D box axes assume that <code>size[i]</code> runs along rotation column <code>i</code> (Omni3D convention). This is marked as a shortcut in <code>app.js</code>.</li>
   <li>The DoPoints decoding assumes that a DoPoints answer has no plain <code>&lt;points&gt;</code> tags. This is marked as a shortcut in <code>server.py</code>.</li>
   <li>The server has no authentication. Keep the default host <code>127.0.0.1</code>.</li>
@@ -700,6 +750,8 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td><code>tests/e2e.py</code></td><td>Browser test (Playwright, Chrome).</td></tr>
   <tr><td><code>results/*.json</code></td><td>8B answers saved by <code>smoke.sh</code> (last run: spark3).</td></tr>
   <tr><td><code>results/4B/</code></td><td>4B answers (<code>MODEL=4B ./smoke.sh</code>) and 4B screenshots (<code>tests/e2e.py --model 4B</code>).</td></tr>
+  <tr><td><code>tests/bench_depth.py</code></td><td>Batch and multi-GPU benchmark of the depth grid (see <a href="#res-batch">7.4</a>). It needs no server.</td></tr>
+  <tr><td><code>results/gc6/</code></td><td>8B and 4B (<code>results/gc6/4B/</code>) answers of the gc6 smoke test on 2026-12-07.</td></tr>
   <tr><td><code>results/m4max/</code></td><td>Answers and screenshots of the M4 Max run on 2026-12-06.</td></tr>
   <tr><td><code>results/shots/*.png</code></td><td>Screenshots saved by <code>tests/e2e.py</code>.</td></tr>
   <tr><td><code>logs/server.log</code> (spark3)</td><td>Server log of the tmux session.</td></tr>

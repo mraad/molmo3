@@ -59,3 +59,10 @@ was multi-view pointing (photo + other views of the same scene). No clip shows v
 - [x] app: `<progress id="depthBar">` under the status; `showProgress` polls each 0.5 s, 12 tokens per depth point, matched by `max_new_tokens`
 - [x] smoke.sh: progress equals the depth grid's `new_tokens`; e2e.py: bar fills to >= 0.5 and hides
 - [x] Verified on spark3: smoke + e2e on 8B and 4B pass; docs, README, CLAUDE.md, user guide updated
+
+## 2026-12-07: batch / multi-GPU benchmark, gc6 smoke test
+
+- [x] tests/bench_depth.py: depth grid as 1 request, batched chunks, chunks over G GPUs (spark3, gc1)
+- [x] smoke.sh: `OUT` override, so another node's results go to their own folder
+- [x] gc6: server with `env -u LD_LIBRARY_PATH`, smoke 8B + 4B pass -> results/gc6/; server and tunnel stopped
+- [x] docs/index.html 3, 4.5, 6.8, 7.1, 7.4, 8, 9, 10.1; README; CLAUDE.md

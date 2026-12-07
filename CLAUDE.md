@@ -19,6 +19,7 @@ tests/e2e.py IMAGE --url http://host:port/
 - No single-test switch. To try one prompt, curl the endpoint (use `--form-string` for text):
   `curl -sf -F image=@test-images/sk_coffee.png --form-string "prompt=Point to the spoon." http://127.0.0.1:8000/api/generate`
 - Timing on an M4 Max: short grounding answers take 2–8 s, a caption about 13 s, and a depth grid about 1 s per point. On spark3 short 8B answers are ~1 s faster, long ones the same, and 4B takes 0.6–0.7 of the 8B time; e2e took about 2 minutes (8B) there. M4 Max results are kept in `results/m4max/`.
+- AWS GPU nodes `gc1` (4 GPUs) and `gc6` (8 GPUs, RTX PRO 6000, x86_64): start with `env -u LD_LIBRARY_PATH` (the system CUDA path makes `import torch` hang) and `HF_HOME=/opt/dlami/nvme/molmo3-hf` (small home disk). gc6 is ~4x spark3 per request; there 4B is no faster than 8B. `OUT=results/gc6` keeps another node's smoke results apart. `tests/bench_depth.py` benchmarks the depth grid batched / on G GPUs: batching 4 chunks on one GPU gives 3.7x, extra GPUs add little for one user (docs 7.4). The server still uses one GPU and one request.
 - `static/` is served from spark3's copy: rsync after every app edit, or the browser gets the old app.
 - 4B, multi-view and video were verified on spark3 (CUDA) only, not on MPS. To download the 4B weights (19.5 GB) ahead of use, start once with `--model 4B`. spark3 has no ffmpeg: make test clips on the Mac.
 

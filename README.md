@@ -48,6 +48,10 @@ Options: `--port`, `--host`, `--max-crops 24` (the card's eval setting; slower),
 names it (under the global lock) and stays loaded. `MODELS` in `server.py` pins each repo to a commit (8B `c142d44…`,
 4B `59552be…`), which also pins the remote model code that `trust_remote_code` runs. There is no `--revision` flag.
 
+## Other GPU nodes
+
+On the AWS nodes `gc1`/`gc6` (x86_64, RTX PRO 6000) start the server with `env -u LD_LIBRARY_PATH` (else `import torch` hangs at `cannot load symbol cublasLtGetVersion`) and `HF_HOME=/opt/dlami/nvme/molmo3-hf`. Smoke-test a second node through another port: `URL=http://127.0.0.1:8001/api/generate OUT=results/gc6 ./smoke.sh`. `tests/bench_depth.py` measures the depth grid batched and on several GPUs (no server needed). Steps and results: `docs/index.html` 4.5 and 7.4.
+
 ## API
 
 `GET /api/progress`: `{"tokens", "max_new_tokens"}` of the running (or last) generation; it does not wait for the lock. The app uses it for the depth progress bar (12 tokens per depth point).
