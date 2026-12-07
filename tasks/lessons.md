@@ -1,0 +1,1 @@
+- Unpinned transformers (5.26) decoded Molmo3 remote code as garbage on every device; pin trust_remote_code models to the versions their card tested (transformers==5.5.3, torch 2.11) and smoke-test one generate before building on it.

@@ -1,0 +1,100 @@
+# Molmo3 (8B / 4B) local server + Three.js 3D explorer
+
+Runs [allenai/Molmo3-8B](https://huggingface.co/allenai/Molmo3-8B) and [allenai/Molmo3-4B](https://huggingface.co/allenai/Molmo3-4B)
+locally and shows their 2D/3D outputs in a Three.js scene. Input: one image, 2–5 images of one scene (multi-view), or one video.
+Full documentation: `docs/index.html`. Model background: the Ai2 blog post [Molmo 3](https://allenai.org/blog/molmo3).
+
+## GPU node (spark3)
+
+`spark3` (DGX Spark, GB10, CUDA 13) serves the model and the app; open it through an SSH tunnel:
+
+```bash
+rsync -a --exclude .git --exclude results --exclude .DS_Store --exclude .claude ./ spark3:GWorkspace/molmo3/
+ssh spark3 'cd ~/GWorkspace/molmo3 && mkdir -p logs && tmux new-session -d -s molmo3 \
+  "PATH=\$HOME/.local/bin:\$PATH HF_MODULES_CACHE=\$HOME/GWorkspace/molmo3/.hf_modules ./server.py 2>&1 | tee logs/server.log"'
+ssh -N -L 8000:127.0.0.1:8000 spark3   # then open http://127.0.0.1:8000; smoke.sh and tests/e2e.py work unchanged
+ssh spark3 tmux kill-session -t molmo3 # stop
+```
+
+`HF_MODULES_CACHE` is needed there because `~/.cache/huggingface/modules` belongs to root on that node.
+To download the 4B weights (19.5 GB) ahead of the first 4B request, start once with `./server.py --model 4B`, wait for `loaded in`, and restart.
+The server serves spark3's copy of `static/`, so rsync again after every edit. spark3 has no ffmpeg; make test clips on the Mac.
+
+## Mac or NVIDIA?
+
+Either. The server picks CUDA, then Apple MPS, then CPU. On an M4 Max (128 GB) it runs in bf16 on MPS
+(about 17 GB of weights in memory; the fp32 download is 35 GB). Short grounding answers take 2–8 s; a
+caption takes about 13 s; one depth pass over an 8×8 grid takes about 67 s (≈12 tokens per point).
+4B is about 10 GB in bf16 (19.5 GB download) and took 0.6–0.7 of the 8B time on spark3. With both loaded: about 27 GB.
+4B, multi-view and video were tested on spark3 (CUDA) only.
+
+Versions matter. `server.py` pins `transformers==5.5.3` and `torch 2.11` (the versions the card tested).
+With transformers 5.26 the model loads but every answer decodes as `< 9 9 9 ...`, on MPS and CPU alike.
+The script also sets uv `exclude-newer` to the 5.5.3 release date. Newer transitive packages (e.g. `kernels`)
+break transformers 5.5.3 at import.
+
+## Run
+
+```bash
+./server.py                 # uv installs the pinned deps; first run downloads the weights
+open http://127.0.0.1:8000  # the app
+./smoke.sh                  # 11 single-image cases, 4 bad requests, multi-view, video -> results/*.json
+tests/e2e.py                # drives the app in headless Chrome, asserts results, saves results/shots/
+MODEL=4B ./smoke.sh; tests/e2e.py --model 4B   # the same on 4B -> results/4B/
+```
+
+Options: `--port`, `--host`, `--max-crops 24` (the card's eval setting; slower), `--model 8B|4B` (default `8B`).
+`--model` is the model loaded at startup and the default for requests. The other one loads on the first request that
+names it (under the global lock) and stays loaded. `MODELS` in `server.py` pins each repo to a commit (8B `c142d44…`,
+4B `59552be…`), which also pins the remote model code that `trust_remote_code` runs. There is no `--revision` flag.
+
+## API
+
+`POST /api/generate` (multipart): `image` (repeat it for 1–5 images, in order), `prompt`, optional `model` (`8B` or `4B`),
+optional `points` (JSON list of `{x_norm, y_norm, mm_ix?, time?}`, rendered as a point tag at `{points}` in the prompt;
+`mm_ix` is the image index from 0, `time` the video time in seconds), optional `times` (JSON list of seconds: the images
+are then the frames of one video, same size, at most 128), optional `hfov`/`vfov` (degrees, the camera of the first
+image, used to lift 3D boxes), `max_new_tokens`. It returns the `processor.decode` document (`text`, `multi_modal`) plus
+`model`, `prompt`, `image_size`, `seconds`, `new_tokens`. Coordinates carry `mm_ix`; video answers are `video_points` /
+`video_tracks` elements with `time` (and `object_id`). Each segmentation element
+also has `mask_png` (data URLs). The server decodes `<dopoints>` tags into `dopoints` elements
+(`coordinates`, `motion_codes`; renamed to `<points>` and decoded by the processor), because the model's processor leaves them undecoded in the text.
+
+## App
+
+- Upload an image. Pick a task (caption, QA, point, count, segment, object depth, object normals, 3D boxes,
+  camera FoV, depth/normals at clicked points, affordance, DoPoints, spatial QA). The prompt is editable.
+- **Trajectory is unverified.** The card publishes no trajectory prompt, and the 6 phrasings tried returned single
+  points, not an ordered `trace`. DoPoints steps are drawn as a path instead. DoPoints motion codes are shown raw;
+  the tech report (p. 51) documents them as a flag and a unit motion (dx, dy, dz).
+- **Model.** The "Model" list picks 8B or 4B per request; the status line names the model that answered. Switching
+  resets nothing (FoV, depth and the last answer stay), so run "Detect depth" again to get the other model's depth.
+- **Several views.** Choose 2–5 images together. A view list appears above the preview. Image 1 owns the 3D scene,
+  FoV and depth; the other images show in the 2D view only. "Multi-view point": click a point in image 1, and the model
+  marks it in every image where it is visible (`Track this point from Image 1 through all {n} images: {points}`).
+- **Video.** Choose one video the browser can play. The browser samples it at 2 frames/s (up to the frame limit,
+  default 32, max 128, 640 px wide) and sends the frames with their times; the server needs no video library.
+  The view list becomes a frame list. "Video: track" draws one path per object on every frame and a dot on the
+  frame it belongs to. A video has no 3D scene and no masks.
+- **Distance labels.** Each grounded point on the image shows its distance in meters: the model's own depth
+  (`0.95 m`), the z of a 3D box center, or else an estimate from the depth surface (`~0.61 m`, image 1 only).
+  It is depth along the camera axis, not the straight-line distance.
+- **Detect depth.** Molmo3 gives metric depth at points, not as a dense map. The app asks for the camera FoV,
+  then for the depth at an N×N grid (2–12, about 1 s per point). It interpolates the samples into a textured surface.
+- **Scene.** It shows the camera at the origin, the frustum from the FoV, the image plane inside the frustum,
+  a yellow ray from the camera to each grounded point, normal arrows, 3D boxes, and paths.
+  Masks are drawn on the texture.
+- **2D / 3D.** "2D image" shows the photo with points, masks, paths and the 3D boxes projected onto it, as in the blog figures.
+  "3D scene" switches back.
+- **Views.** "Camera view" puts you at the model camera with its FoV, so the scene lines up with the photo.
+  Drag to orbit the scene from there. "Overview" shows the camera and frustum from outside.
+
+Not built: multi-turn chat. Not tested: more than 8 video frames, and 4B / multi-view / video on MPS.
+
+## Known model behavior
+
+- The model gives different FoVs for one image depending on the task. On sk_coffee.png it gave 38.9° for the FoV prompt
+  and 55.2° for its own camera in the 3D box answer. The app keeps the first known FoV for the whole scene and passes
+  it into the box prompt. With 38.9° the cup box sits at 1.8 m, but the depth samples put the cup at about 1 m.
+- Once the scene has a FoV, the FoV task shows its new estimate in the answer without changing the scene camera.
+- "Camera view" matching the photo proves only that the projection math is consistent. It does not prove the FoV is right.

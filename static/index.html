@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Molmo3 3D Explorer</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 13px/1.4 system-ui, sans-serif; background: #111; color: #ddd; }
+  body { display: flex; }
+  #side { width: 380px; padding: 12px; overflow-y: auto; background: #1a1a1a; border-right: 1px solid #333; }
+  #view { flex: 1; position: relative; }
+  #three { width: 100%; height: 100%; display: block; }
+  #flat { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #111; }
+  #toolbar { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0 0 10px; }
+  label { display: block; margin: 8px 0 3px; color: #aaa; }
+  #frames { width: 4.5em; padding: 1px 3px; } #viewSel { margin-top: 8px; }
+  input[type=text], input[type=number], select, textarea { width: 100%; background: #222; color: #eee; border: 1px solid #444; padding: 5px; border-radius: 4px; font: inherit; }
+  textarea { height: 60px; resize: vertical; }
+  button { background: #2d5fa8; color: #fff; border: 0; padding: 6px 10px; border-radius: 4px; cursor: pointer; font: inherit; }
+  button.alt { background: #333; }
+  button:disabled { opacity: .5; cursor: wait; }
+  .row { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+  .row > * { flex: 1; }
+  #preview { width: 100%; margin-top: 8px; border: 1px solid #333; cursor: crosshair; display: block; }
+  #status { margin-top: 8px; color: #8c8; min-height: 1.4em; }
+  #answer { white-space: pre-wrap; background: #0d0d0d; padding: 8px; margin-top: 8px; border-radius: 4px; max-height: 160px; overflow: auto; }
+  details { margin-top: 8px; } pre { white-space: pre-wrap; font-size: 11px; max-height: 260px; overflow: auto; background: #0d0d0d; padding: 6px; }
+  .hint { color: #777; font-size: 11px; }
+  #legend { position: absolute; bottom: 10px; left: 10px; color: #aaa; font-size: 11px; background: #000a; padding: 6px 8px; border-radius: 4px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="side">
+  <h1>Molmo3 3D Explorer</h1>
+  <input type="file" id="file" accept="image/*,video/*" multiple aria-label="Upload 1 to 5 images, or one video">
+  <div class="hint">1 to 5 images (views of one scene), or one video. A video is sampled at 2 frames per second, up to
+    <input type="number" id="frames" min="2" max="128" value="32" aria-label="Maximum video frames"> frames.</div>
+  <select id="viewSel" hidden aria-label="Image or video frame shown"></select>
+  <canvas id="preview" width="360" height="240" aria-label="Image preview. Click to add input points."></canvas>
+  <div class="hint">Click the image to add input points (used by the "clicked points" tasks). Image 1 owns the 3D scene. Other images and video frames show in the 2D view.</div>
+  <div class="row"><button id="clearPts" class="alt">Clear points</button><button id="clearRes" class="alt">Clear results</button></div>
+
+  <label for="model">Model (the server loads a model on its first use)</label>
+  <select id="model"><option selected>8B</option><option>4B</option></select>
+  <label for="task">Task</label>
+  <select id="task"></select>
+  <label for="query">Object / question</label>
+  <input type="text" id="query" value="cup">
+  <label for="prompt">Prompt sent to the model (editable)</label>
+  <textarea id="prompt"></textarea>
+  <div class="row"><button id="run">Run task</button></div>
+
+  <label for="grid">Depth grid (N×N points per depth pass)</label>
+  <div class="row"><input type="number" id="grid" min="2" max="12" value="8"><button id="depth">Detect depth</button></div>
+  <div class="hint">Molmo3 gives metric depth at points, not a dense map. "Detect depth" asks for the camera FoV, then the depth at an N×N grid, and builds a surface from those samples. About 1 s per point on an M4 Max.</div>
+
+  <div id="status"></div>
+  <div id="answer"></div>
+  <details><summary>Raw JSON</summary><pre id="raw"></pre></details>
+</div>
+<div id="view">
+  <canvas id="three"></canvas>
+  <canvas id="flat" hidden aria-label="2D image with the model results"></canvas>
+  <div id="toolbar">
+    <button id="flatBtn" class="alt">2D image</button>
+    <button id="povBtn">Camera view</button>
+    <button id="orbitBtn" class="alt">Overview</button>
+    <button id="wireBtn" class="alt">Wireframe</button>
+    <button id="meshBtn" class="alt">Hide surface</button>
+  </div>
+  <div id="legend">White: camera + frustum · Yellow: rays · Spheres: grounded points · Cyan: normals · Orange: 3D boxes · Magenta: paths</div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

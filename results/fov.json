@@ -1,0 +1,1 @@
+{"text": "<camera hfov=38.93 vfov=26.48/>", "multi_modal": [{"type": "camera_intrinsics", "label": null, "coordinates": [{"mm_ix": 0, "hfov": 38.93, "vfov": 26.48}]}], "type": "text", "model": "8B", "prompt": "Give the horizontal and vertical field of view of this image, in degrees.", "image_size": [600, 400], "seconds": 2.1, "new_tokens": 20}

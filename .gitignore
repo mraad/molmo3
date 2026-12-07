@@ -1,0 +1,8 @@
+.DS_Store
+.resume
+.claude/settings.local.json
+logs/
+.hf_modules/
+results/shots/
+results/*/shots/
+__pycache__/

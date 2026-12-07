@@ -1,0 +1,454 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// Scene frame = model camera frame (x right, y down, z forward) flipped by D = diag(1,-1,-1),
+// so the model camera sits at the origin looking down -Z, as a Three.js camera does.
+const $ = (id) => document.getElementById(id);
+const DEG = Math.PI / 180;
+
+const PRESETS = {
+  caption:    ['Caption', 'Describe this image.'],
+  qa:         ['Question answering', '{q}'],
+  point:      ['Point', 'Point to the {q}.'],
+  count:      ['Count', 'How many {q} are there?'],
+  segment:    ['Segment', 'Segment the {q}.'],
+  depthObj:   ['Depth of object (3D points)', 'Point to the {q} and tell me how far each is from the camera.'],
+  normalObj:  ['Surface normals of object', 'Point to the {q} and give the surface normal at each.'],
+  box3d:      ['3D bounding boxes', 'Find the 3D boxes for {q}.'],
+  fov:        ['Camera field of view', 'Give the horizontal and vertical field of view of this image, in degrees.'],
+  depthPts:   ['Depth at clicked points', 'What is the depth of {points}?'],
+  normalPts:  ['Normals at clicked points', 'What is the surface normal at each of these points? {points}'],
+  afford:     ['Affordance (where to grasp)', 'Point to where I should grasp the {q}.'],
+  trajectory: ['Trajectory (prompt unverified: returned single points in tests)', 'Draw the trajectory to {q}.'],
+  dopoints:   ['DoPoints (step-by-step with points)', 'Give step-by-step instructions, with points, to {q}.'],
+  spatial:    ['Spatial QA', '{q}'],
+  // {n} is the image count. The model answers one line per image: a point, or "not visible."
+  multiview:  ['Multi-view point (2–5 images; click a point in image 1)', 'Track this point from Image 1 through all {n} images: {points}'],
+  videoCap:   ['Video: describe', 'Describe this video.'],
+  track:      ['Video: track', 'Track the {q}.'],
+};
+const MAX_IMAGES = 5;  // the server's limit
+
+const state = {
+  files: [], imgs: [],  // what the server gets (images, or the JPEG frames of a video) and the same as bitmaps to draw
+  times: null,        // video only: the time of each frame, in seconds
+  view: 0,            // index of the image or frame in the preview. Image 1 (index 0) owns the 3D scene and the depth
+  hfov: 60, vfov: 45, fovKnown: false,  // degrees; reset per upload
+  depth: [],          // [{u, v, d}] metric depth samples (normalized image coords)
+  clicks: [],         // [{x_norm, y_norm, mm_ix | time}] user input points
+  doc: null,          // last answer; rebuildScene re-places it whenever depth or FoV changes
+  masks: [],          // tinted mask canvases for doc (decoded once, async); each has .view
+  overlays: [],       // 2D points/paths for the preview/texture, rebuilt with the 3D results; .view = its image (none = all)
+};
+
+// ---------- UI ----------
+for (const [k, [label]] of Object.entries(PRESETS)) $('task').add(new Option(label, k));
+const fillPrompt = () => {
+  $('prompt').value = PRESETS[$('task').value][1].replaceAll('{q}', $('query').value.trim()).replaceAll('{n}', state.imgs.length || 1);
+};
+$('task').onchange = fillPrompt; $('query').oninput = fillPrompt; fillPrompt();
+// An error meant for the user: busy() shows it in the status line and does not log it as a console error.
+const fail = (msg) => Object.assign(new Error(msg), { user: true });
+// The value of a number input, clamped to its own min/max (index.html holds the limits once).
+const intInput = (id) => { const e = $(id); return Math.max(+e.min, Math.min(+e.max, Math.round(+e.value || +e.defaultValue))); };
+const status = (s, err) => { const t = $('status'); t.textContent = s; t.style.color = err ? '#e77' : '#8c8'; t.dataset.error = err ? '1' : ''; };
+
+// The frames to show the model, sampled as the model's own loader does: every 0.5 s, or evenly spaced when
+// that is more than the frame limit. Frames are at most 640 px wide (the model resizes them to 378 px).
+async function sampleVideo(file) {
+  const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.src = URL.createObjectURL(file);
+  const until = (ev) => new Promise((ok, bad) => { v.addEventListener(ev, ok, { once: true }); v.onerror = () => bad(fail('The browser cannot play this video.')); });
+  try {
+    await until('loadeddata');
+    const max = intInput('frames');
+    const n = Math.min(max, Math.ceil(v.duration * 2)), step = Math.max(0.5, v.duration / max);
+    const cv = document.createElement('canvas'); cv.width = Math.min(640, v.videoWidth); cv.height = Math.round(cv.width * v.videoHeight / v.videoWidth);
+    const files = [], imgs = [], times = [];
+    for (let i = 0; i < n; i++) {
+      const seeked = until('seeked'); v.currentTime = i * step; await seeked;
+      cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
+      files.push(await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.9))); imgs.push(await createImageBitmap(cv)); times.push(i * step);
+    }
+    return { files, imgs, times };
+  } finally { URL.revokeObjectURL(v.src); }
+}
+
+$('file').onchange = () => $('file').files.length && busy('Loading', async () => {
+  const fs = [...$('file').files], video = fs[0].type.startsWith('video/');
+  if (!video && fs.length > MAX_IMAGES) throw fail(`Choose at most ${MAX_IMAGES} images.`);
+  const { files, imgs, times = null } = video ? await sampleVideo(fs[0]) : { files: fs, imgs: await Promise.all(fs.map((f) => createImageBitmap(f))) };
+  const W = imgs[0].width, H = imgs[0].height;
+  Object.assign(state, { files, imgs, times, depth: [], clicks: [], doc: null, masks: [], fovKnown: false, hfov: 60 });
+  state.vfov = 2 * Math.atan(Math.tan(state.hfov / 2 * DEG) * H / W) / DEG;
+  $('viewSel').replaceChildren(...imgs.map((_, i) => new Option(times ? `Frame ${i + 1} of ${imgs.length} (${times[i].toFixed(1)} s)` : `Image ${i + 1} of ${imgs.length}`, i)));
+  $('viewSel').hidden = imgs.length < 2;
+  $('raw').textContent = ''; fillPrompt();  // {n} follows the image count
+  setView(0); rebuildScene(); setPOV();
+  if (times) showFlat(true);  // a video has no 3D scene
+  status(`${times ? `${imgs.length} video frames` : imgs.length > 1 ? `${imgs.length} images` : `${W}×${H}`} loaded. ` +
+    (times ? 'Pick a frame to see its results.' : 'Run "Detect depth" to build the 3D surface.'));
+});
+$('viewSel').onchange = () => setView(+$('viewSel').value);
+// Show image (or frame) i in the preview. Only image 1 has a 3D scene, so any other one opens the 2D view.
+function setView(i) {
+  const im = state.imgs[i];
+  state.view = i; $('viewSel').value = i;
+  const w = Math.min(2048, im.width), h = Math.round(w * im.height / im.width);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; texture.dispose(); }  // a GPU texture cannot change size in place
+  if (i > 0 && flat.hidden) showFlat(true); else redraw();
+}
+// The image (or video frame) that a click or an answer coordinate is on: `mm_ix`, or for a video the frame nearest to `time`.
+function viewOf(c) {
+  if (!state.times) return c.mm_ix ?? 0;
+  return state.times.reduce((best, t, i) => (Math.abs(t - c.time) < Math.abs(state.times[best] - c.time) ? i : best), 0);
+}
+$('preview').onclick = (e) => {
+  if (!state.imgs.length) return;
+  const r = e.target.getBoundingClientRect();
+  state.clicks.push({ x_norm: (e.clientX - r.left) / r.width, y_norm: (e.clientY - r.top) / r.height,
+    ...(state.times ? { time: state.times[state.view] } : { mm_ix: state.view }) });
+  redraw();
+};
+$('clearPts').onclick = () => { state.clicks = []; redraw(); };
+$('clearRes').onclick = () => { state.doc = null; state.masks = []; placeResults(); };
+$('run').onclick = () => runTask();
+$('depth').onclick = () => detectDepth();
+
+// ---------- server ----------
+// `firstOnly`: send image 1 alone (the first frame of a video, as an image). The 3D scene and the depth belong to it.
+async function callModel(prompt, { points, maxTokens = 512, firstOnly, model = $('model').value } = {}) {
+  if (!state.files.length) throw fail('Upload an image first.');
+  const fd = new FormData();
+  for (const f of firstOnly ? state.files.slice(0, 1) : state.files) fd.append('image', f);
+  if (state.times && !firstOnly) fd.append('times', JSON.stringify(state.times));
+  fd.append('model', model); fd.append('prompt', prompt); fd.append('max_new_tokens', maxTokens);
+  if (points?.length) fd.append('points', JSON.stringify(points));
+  if (state.fovKnown) { fd.append('hfov', state.hfov); fd.append('vfov', state.vfov); }
+  const res = await fetch('/api/generate', { method: 'POST', body: fd });
+  if (!res.ok) throw Object.assign(new Error(`${res.status}: ${await res.text()}`), { user: res.status < 500 });  // 4xx: the request, 5xx: the server
+  const doc = await res.json();
+  $('raw').textContent = JSON.stringify(doc, (k, v) => (k === 'mask_png' ? '[png]' : v), 1);
+  return doc;
+}
+
+async function busy(label, fn) {
+  const btns = [...document.querySelectorAll('#side button, #file')];
+  btns.forEach((b) => (b.disabled = true)); status(label + '…');
+  try { await fn(); } catch (e) { status(e.message, true); if (!e.user) console.error(e); }
+  finally { btns.forEach((b) => (b.disabled = false)); }
+}
+
+// The processor turns the model's <camera hfov vfov> tag into a camera_intrinsics element.
+function parseFov(doc) {
+  const c = (doc.multi_modal || []).find((e) => e.type === 'camera_intrinsics')?.coordinates?.[0];
+  return c ? [c.hfov, c.vfov] : null;
+}
+function setFov(f) {
+  if (state.fovKnown || !f) return false;
+  [state.hfov, state.vfov] = f; state.fovKnown = true; rebuildScene(); return true;
+}
+
+function runTask() {
+  const task = $('task').value;
+  const usesPoints = $('prompt').value.includes('{points}');
+  if (usesPoints && !state.clicks.length) return status('Click the image to add points first.', true);
+  if (task === 'multiview' && (state.times || state.imgs.length < 2)) return status(`Upload 2 to ${MAX_IMAGES} images first.`, true);
+  return busy('Running ' + PRESETS[task][0], async () => {
+    let prompt = $('prompt').value;
+    // Keep one camera for the whole scene: give 3D boxes the known FoV (card: "..., vfov=45.00 and hfov=60.00.").
+    if (task === 'box3d' && state.fovKnown && !/vfov=/.test(prompt))
+      prompt = prompt.replace(/\.?\s*$/, `, vfov=${state.vfov.toFixed(2)} and hfov=${state.hfov.toFixed(2)}.`);
+    const doc = await callModel(prompt, { points: usesPoints ? state.clicks : null,
+      maxTokens: { caption: 1024, dopoints: 1024, videoCap: 1024, track: 2048 }[task] ?? 512 });
+    await showDoc(doc);
+    status(`Done in ${doc.seconds}s (${doc.model}, ${doc.new_tokens} tokens). ${state.fovKnown ? `FoV ${state.hfov.toFixed(1)}°×${state.vfov.toFixed(1)}°` : 'FoV assumed (run Detect depth or the FoV task).'}`);
+  });
+}
+
+function detectDepth() {
+  const n = intInput('grid');
+  const model = $('model').value;  // both requests go to one model, even if the list changes meanwhile
+  return busy(`Detecting depth (${state.fovKnown ? '' : 'FoV, then '}${n}×${n} points)`, async () => {
+    // FoV is per image (reset on upload), so ask for it only once.
+    let fovDoc = { seconds: 0, text: 'known' };
+    if (!state.fovKnown) {
+      fovDoc = await callModel(PRESETS.fov[1], { maxTokens: 64, firstOnly: true, model });
+      if (!setFov(parseFov(fovDoc))) status('FoV not parsed; keeping assumed 60°.', true);
+    }
+    const grid = [];
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) grid.push({ x_norm: (i + 0.5) / n, y_norm: (j + 0.5) / n });
+    const doc = await callModel(PRESETS.depthPts[1], { points: grid, maxTokens: 64 + n * n * 24, firstOnly: true, model });
+    // Points come back sorted by position, not input order, so use the returned coordinates as-is.
+    const el = (doc.multi_modal || []).find((e) => e.type === 'points_3d');
+    const depth = (el?.coordinates || []).filter((c) => c.depth > 0).map((c) => ({ u: c.x_norm, v: c.y_norm, d: c.depth }));
+    if (!depth.length) throw fail('No depth samples returned. See Raw JSON. The previous depth is kept.');
+    state.depth = depth;
+    rebuildScene(); setPOV();
+    const ds = state.depth.map((s) => s.d);
+    $('answer').textContent = `${state.fovKnown ? '' : 'Assumed '}FoV ${state.hfov.toFixed(1)}° × ${state.vfov.toFixed(1)}° (${fovDoc.text})\n` +
+      `${state.depth.length}/${n * n} depth samples, ${Math.min(...ds).toFixed(2)}–${Math.max(...ds).toFixed(2)} m`;
+    status(`Depth done in ${(fovDoc.seconds + doc.seconds).toFixed(1)}s (${doc.model}).`);
+  });
+}
+
+// ---------- geometry helpers ----------
+function unproject(u, v, d) {
+  const tx = Math.tan(state.hfov / 2 * DEG), ty = Math.tan(state.vfov / 2 * DEG);
+  return new THREE.Vector3((u - 0.5) * 2 * tx * d, -(v - 0.5) * 2 * ty * d, -d);
+}
+// Inverse of unproject: scene point (in front of the camera) to normalized image [u, v].
+function project(p) {
+  const tx = Math.tan(state.hfov / 2 * DEG), ty = Math.tan(state.vfov / 2 * DEG);
+  return [0.5 + p.x / -p.z / (2 * tx), 0.5 - p.y / -p.z / (2 * ty)];
+}
+// Inverse-distance-weighted depth from the sparse samples; null when there are none.
+function depthAt(u, v) {
+  if (!state.depth.length) return null;
+  let wsum = 0, dsum = 0;
+  for (const s of state.depth) {
+    const q = (s.u - u) ** 2 + (s.v - v) ** 2;
+    if (q < 1e-9) return s.d;
+    const w = 1 / (q * q); wsum += w; dsum += w * s.d;
+  }
+  return dsum / wsum;
+}
+const sceneDepth = () => (state.depth.length ? Math.max(...state.depth.map((s) => s.d)) : 3);
+const medianDepth = () => { const d = state.depth.map((s) => s.d).sort((a, b) => a - b); return d.length ? d[d.length >> 1] : 1.5; };
+
+// ---------- 2D preview canvas, also the texture for the 3D image plane and surface ----------
+const canvas = $('preview');
+const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
+const COLORS = ['#ff4d6d', '#4dd2ff', '#ffd24d', '#7dff4d', '#c04dff', '#ff8c4d'];
+const BOX = '#ff8c4d', PATH = '#ff4dff', RAY = '#ffd24d', NORMAL = '#4dd2ff';
+
+// Draws the image (or frame) state.view with only the marks that are on it.
+function redraw() {
+  const im = state.imgs[state.view]; if (!im) return;
+  const g = canvas.getContext('2d'), w = canvas.width, h = canvas.height, s = w / 360;  // s: sidebar display scale
+  const here = (o) => o.view == null || o.view === state.view;
+  g.drawImage(im, 0, 0, w, h);
+  g.globalAlpha = 0.45; for (const m of state.masks.filter(here)) g.drawImage(m, 0, 0, w, h); g.globalAlpha = 1;
+  for (const o of state.overlays.filter(here)) {
+    if (o.kind === 'pt') { g.fillStyle = o.color; g.strokeStyle = '#000'; g.lineWidth = s; g.beginPath(); g.arc(o.u * w, o.v * h, 4 * s, 0, 7); g.fill(); g.stroke(); }
+    if (o.kind === 'segs') { g.strokeStyle = o.color; g.lineWidth = 1.5 * s; g.beginPath(); for (let i = 0; i < o.pts.length; i += 2) { g.moveTo(o.pts[i][0] * w, o.pts[i][1] * h); g.lineTo(o.pts[i + 1][0] * w, o.pts[i + 1][1] * h); } g.stroke(); }
+    if (o.kind === 'path') { g.strokeStyle = o.color; g.lineWidth = 2 * s; g.beginPath(); o.pts.forEach(([u, v], i) => g[i ? 'lineTo' : 'moveTo'](u * w, v * h)); g.stroke(); }
+  }
+  // Distance labels, on top of the paths: white with a dark outline so that they read on any photo; left of the dot near the right edge.
+  g.font = `bold ${10 * s}px system-ui, sans-serif`; g.lineJoin = 'round'; g.lineWidth = 3 * s; g.strokeStyle = '#000'; g.fillStyle = '#fff';
+  for (const o of state.overlays.filter((o) => here(o) && o.label)) {
+    const left = o.u > 0.85, x = o.u * w + (left ? -7 : 7) * s, y = o.v * h - 6 * s;
+    g.textAlign = left ? 'right' : 'left'; g.strokeText(o.label, x, y); g.fillText(o.label, x, y);
+  }
+  g.strokeStyle = '#fff'; g.lineWidth = 2 * s;
+  for (const c of state.clicks.filter((c) => viewOf(c) === state.view)) { g.beginPath(); g.moveTo(c.x_norm * w - 6 * s, c.y_norm * h); g.lineTo(c.x_norm * w + 6 * s, c.y_norm * h); g.moveTo(c.x_norm * w, c.y_norm * h - 6 * s); g.lineTo(c.x_norm * w, c.y_norm * h + 6 * s); g.stroke(); }
+  if (flat.hidden) { texture.needsUpdate = true; requestRender(); return; }
+  if (flat.width !== w || flat.height !== h) { flat.width = w; flat.height = h; }
+  flat.getContext('2d').drawImage(canvas, 0, 0);
+}
+
+// Tinted mask canvas from the server's grayscale PNG, at the preview size (redraw never draws it larger).
+async function maskCanvas(src, color) {
+  const im = new Image(); im.src = src; await im.decode();
+  const cv = document.createElement('canvas'); cv.width = canvas.width; cv.height = canvas.height;
+  const g = cv.getContext('2d'); g.drawImage(im, 0, 0, cv.width, cv.height);
+  const d = g.getImageData(0, 0, cv.width, cv.height), [r, gg, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  for (let i = 0; i < d.data.length; i += 4) { const on = d.data[i] > 127; d.data[i] = r; d.data[i + 1] = gg; d.data[i + 2] = b; d.data[i + 3] = on ? 255 : 0; }
+  g.putImageData(d, 0, 0); return cv;
+}
+
+// ---------- Three.js scene ----------
+const renderer = new THREE.WebGLRenderer({ canvas: $('three'), antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x111111);
+const view = new THREE.PerspectiveCamera(55, 1, 0.01, 200);
+const controls = new OrbitControls(view, renderer.domElement);
+const grid = new THREE.GridHelper(20, 40, 0x333333, 0x222222); scene.add(grid);
+const cameraRig = new THREE.Group(), surface = new THREE.Group(), results = new THREE.Group();
+scene.add(cameraRig, surface, results);
+let wire = false;
+
+function clearGroup(g) { for (const c of [...g.children]) { g.remove(c); c.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); } }
+const line = (pts, color, opacity = 1) => new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
+
+function rebuildScene() {
+  clearGroup(cameraRig); clearGroup(surface);
+  if (!state.imgs.length) return;
+  const far = sceneDepth() * 1.1, planeD = Math.min(0.5, medianDepth() * 0.4);
+  const o = new THREE.Vector3(), corners = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  // Camera body + frustum edges to the far plane + the image plane inside the frustum.
+  const body = new THREE.Mesh(new THREE.ConeGeometry(planeD * 0.15, planeD * 0.3, 4, 1, true), new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true }));
+  body.rotation.x = Math.PI / 2; body.rotation.y = Math.PI / 4; body.position.z = planeD * 0.15; cameraRig.add(body);
+  const farC = corners.map(([u, v]) => unproject(u, v, far));
+  for (const c of farC) cameraRig.add(line([o, c], 0xffffff, 0.5));
+  cameraRig.add(line([...farC, farC[0]], 0xffffff, 0.5));
+  const nearC = corners.map(([u, v]) => unproject(u, v, planeD));
+  cameraRig.add(line([...nearC, nearC[0]], 0xffffff));
+  const pw = nearC[1].x - nearC[0].x, ph = nearC[0].y - nearC[3].y;
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }));
+  plane.position.set(0, 0, -planeD); cameraRig.add(plane);
+  cameraRig.add(new THREE.AxesHelper(planeD * 0.4));
+
+  // Depth surface: each vertex of a grid unprojected at its interpolated metric depth.
+  if (state.depth.length) {
+    const seg = 96, geo = new THREE.PlaneGeometry(1, 1, seg, Math.max(2, Math.round(seg * canvas.height / canvas.width)));
+    const pos = geo.attributes.position, uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const u = uv.getX(i), v = 1 - uv.getY(i);
+      const p = unproject(u, v, depthAt(u, v)); pos.setXYZ(i, p.x, p.y, p.z);
+    }
+    surface.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, wireframe: wire })));
+    for (const s of state.depth) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.006 * s.d), new THREE.MeshBasicMaterial({ color: 0x88ff88 }));
+      m.position.copy(unproject(s.u, s.v, s.d)); surface.add(m);
+    }
+  }
+  grid.position.y = unproject(0.5, 1, sceneDepth()).y - 0.01;  // the bottom image edge at the far depth
+  placeResults();
+}
+
+// Place a grounded pixel in 3D: its own depth when the model gave one, else the depth surface, else the far plane.
+function place(u, v, d) {
+  const z = d > 0 ? d : depthAt(u, v) ?? sceneDepth();
+  return unproject(u, v, z);
+}
+function addPoint(p, color) {
+  const r = 0.012 * -p.z + 0.004;
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), new THREE.MeshBasicMaterial({ color }));
+  m.position.copy(p); results.add(m);
+  results.add(line([new THREE.Vector3(), p], RAY, 0.8));
+}
+
+const colorOf = (i) => COLORS[i % COLORS.length];
+
+// Show a new answer: decode its masks once, adopt its camera if none is known, then place it.
+async function showDoc(doc) {
+  const masks = await Promise.all((doc.multi_modal || []).flatMap((el, i) => (el.mask_png || []).map((src, k) =>
+    maskCanvas(src, colorOf(i)).then((cv) => Object.assign(cv, { view: el.mm_ids?.[k] ?? 0 })))));  // mm_ids: the image of each mask (absent with one image)
+  Object.assign(state, { doc, masks });
+  if (!setFov(parseFov(doc))) placeResults();  // setFov rebuilds the scene, which places the results
+}
+
+// Only image 1 of an image upload has a 3D scene (camera, depth); other images and all video frames are 2D only.
+const in3d = (view) => view === 0 && !state.times;
+// Distance label of a point on the image: the model's own depth, else (image 1 only) the depth surface as an
+// estimate ("~"), else none. Depth is along the camera axis, as the model gives it, not the straight-line distance.
+function distLabel(d, u, v, view) {
+  if (d > 0) return `${d.toFixed(2)} m`;
+  const est = in3d(view) ? depthAt(u, v) : null;
+  return est == null ? undefined : `~${est.toFixed(2)} m`;
+}
+// A 2D path through coordinates. On images it links the points of each image. A video path runs over time, so it shows on every frame.
+function addPath(coords, color) {
+  for (const [view, cs] of Map.groupBy(coords, (c) => (state.times ? null : viewOf(c))))
+    if (cs.length > 1) state.overlays.push({ kind: 'path', color, view, pts: cs.map((c) => [c.x_norm, c.y_norm]) });
+}
+
+// An ordered path: a 3D line through the points on image 1, and a 2D path on each image.
+function addOrdered(coords) {
+  const ps = coords.filter((c) => in3d(viewOf(c))).map((c) => place(c.x_norm, c.y_norm, c.depth));
+  if (ps.length > 1) results.add(line(ps, PATH));
+  addPath(coords, PATH);
+}
+
+// Build the 3D results, 2D overlays and answer text for state.doc from the current depth and FoV. Sync, so safe in rebuildScene.
+// Every result gets a 2D overlay on its own image or frame. Only results on image 1 go into the 3D scene; a video has none.
+function placeResults() {
+  clearGroup(results); state.overlays = [];
+  const doc = state.doc;
+  if (!doc) { $('answer').textContent = ''; return redraw(); }
+  const cam = parseFov(doc), lines = [doc.text];
+  const where = (views) => (state.imgs.length > 1 ? ` on ${state.times ? 'frame' : 'image'} ${[...views].map((v) => v + 1).join(', ')}` : '');
+  if (cam) lines.push(`camera: hfov ${cam[0].toFixed(1)}°, vfov ${cam[1].toFixed(1)}°`);
+  for (const [i, el] of (doc.multi_modal || []).entries()) {
+    const color = colorOf(i);
+    if (el.type === 'camera_intrinsics') continue;
+    if (el.type === 'segmentation') { lines.push(`mask: ${el.label ?? ''} (${(el.masks || []).length})`); continue; }
+    if (el.type === 'bounding_boxes_3d') {
+      for (const b of el.coordinates) {
+        const [w, h, l] = b.size, [u, v] = b.center_2d_norm, bv = viewOf(b), size = b.size.map((x) => x.toFixed(2)).join('×');
+        if (!in3d(bv)) {  // no camera for this image: the center only
+          state.overlays.push({ kind: 'pt', u, v, color: BOX, view: bv, label: distLabel(b.depth, u, v, bv) });
+          lines.push(`box ${el.label ?? ''}${where([bv])}: size ${size} m`);
+          continue;
+        }
+        const center = b.center ? new THREE.Vector3(b.center[0], -b.center[1], -b.center[2]) : place(u, v, b.depth);
+        // shortcut: assumes size[i] runs along rotation column i (Omni3D convention); check against a known box if boxes look swapped.
+        const R = b.rotation, m = new THREE.Matrix4();  // rotation D·R·D with D = diag(1, -1, -1): this sign pattern
+        m.set( R[0][0], -R[0][1], -R[0][2], center.x,
+              -R[1][0],  R[1][1],  R[1][2], center.y,
+              -R[2][0],  R[2][1],  R[2][2], center.z, 0, 0, 0, 1);
+        const box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, l)), new THREE.LineBasicMaterial({ color: BOX }));
+        box.applyMatrix4(m); results.add(box);
+        // Box edges on the 2D image, when the whole box is in front of the camera.
+        const P = box.geometry.attributes.position, corners = [];
+        for (let k = 0; k < P.count; k++) corners.push(new THREE.Vector3().fromBufferAttribute(P, k).applyMatrix4(box.matrix));
+        if (corners.every((q) => q.z < 0)) state.overlays.push({ kind: 'segs', color: BOX, view: 0, pts: corners.map(project) });
+        addPoint(center, BOX);
+        state.overlays.push({ kind: 'pt', u, v, color: BOX, view: 0, label: `${(-center.z).toFixed(2)} m` });
+        lines.push(`box ${el.label ?? ''}: center ${center.toArray().map((x) => x.toFixed(2)).join(', ')} m, size ${size} m`);
+      }
+      continue;
+    }
+    if (!el.coordinates?.length) continue;
+    const track = el.type === 'video_tracks', views = new Set();
+    for (const c of el.coordinates) {
+      if (c.x_norm == null) continue;
+      const cv = viewOf(c); views.add(cv);
+      state.overlays.push({ kind: 'pt', u: c.x_norm, v: c.y_norm, color: track ? colorOf(c.object_id) : color, view: cv, label: distLabel(c.depth, c.x_norm, c.y_norm, cv) });
+      if (!in3d(cv)) continue;
+      const p = place(c.x_norm, c.y_norm, c.depth);
+      addPoint(p, color);
+      if (el.type === 'points_normal' && c.nx != null) {
+        results.add(new THREE.ArrowHelper(new THREE.Vector3(c.nx, -c.ny, -c.nz).normalize(), p, 0.3 * -p.z, NORMAL, 0.08 * -p.z, 0.05 * -p.z));
+      }
+    }
+    if (el.ordered) addOrdered(el.coordinates);
+    // A video track: one path per object, through its points in time order.
+    if (track) for (const [id, cs] of Map.groupBy(el.coordinates, (c) => c.object_id)) addPath(cs.toSorted((a, b) => a.time - b.time), colorOf(id));
+    const depths = el.coordinates.filter((c) => c.depth > 0).map((c) => c.depth.toFixed(2) + ' m');
+    lines.push(`${el.type} ${el.label ?? ''}: ${el.coordinates.length} point(s)${depths.length ? ' at ' + depths.join(', ') : ''}${where(views)}`);
+  }
+  // DoPoints: one point per step; link the steps in order.
+  addOrdered((doc.multi_modal || []).filter((e) => e.type === 'dopoints').map((e) => e.coordinates[0]));
+  $('answer').textContent = lines.join('\n');
+  redraw();
+}
+
+// ---------- views ----------
+function setPOV() {
+  // Stand at the model camera with its vertical FoV; orbit pivots around the scene's middle depth.
+  view.position.set(0, 0, 0.001); view.fov = state.vfov; view.updateProjectionMatrix();
+  controls.target.set(0, 0, -medianDepth()); controls.update(); requestRender();
+}
+function setOverview() {
+  const d = sceneDepth();
+  view.fov = 55; view.updateProjectionMatrix();
+  view.position.set(d * 1.2, d * 0.8, d * 0.6); controls.target.set(0, 0, -d / 2); controls.update(); requestRender();
+}
+// Main view: the 3D scene, or the image with the 2D overlays (the same canvas as #preview, drawn large).
+const flat = $('flat');
+function showFlat(on) {
+  flat.hidden = !on; $('flatBtn').textContent = on ? '3D scene' : '2D image';
+  if (on || !state.view) redraw(); else setView(0);  // the 3D scene is textured with image 1; redraw uploads it
+}
+$('flatBtn').onclick = () => showFlat(flat.hidden);
+$('povBtn').onclick = () => { showFlat(false); setPOV(); };
+$('orbitBtn').onclick = () => { showFlat(false); setOverview(); };
+$('wireBtn').onclick = () => { wire = !wire; surface.traverse((o) => { if (o.material?.map) o.material.wireframe = wire; }); requestRender(); };
+$('meshBtn').onclick = (e) => { surface.visible = !surface.visible; e.target.textContent = surface.visible ? 'Hide surface' : 'Show surface'; requestRender(); };
+
+// Render on demand (camera moves, scene or texture changes, resize), not every frame.
+let renderPending = false;
+function requestRender() {
+  if (renderPending) return;
+  renderPending = true;
+  requestAnimationFrame(() => { renderPending = false; renderer.render(scene, view); });
+}
+controls.addEventListener('change', requestRender);
+new ResizeObserver(() => {
+  const c = renderer.domElement;
+  renderer.setSize(c.clientWidth, c.clientHeight, false); view.aspect = c.clientWidth / c.clientHeight; view.updateProjectionMatrix();
+  requestRender();
+}).observe(renderer.domElement);
+window.app = { scene, results, state, depthAt };  // used by tests/e2e.py and devtools
+setOverview();

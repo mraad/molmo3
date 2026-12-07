@@ -1,0 +1,202 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11,<3.13"
+# dependencies = [
+#   "torch==2.11.*", "torchvision", "transformers==5.5.3", "numpy", "pillow",
+#   "fastapi", "uvicorn", "python-multipart",
+# ]
+# [tool.uv]
+# # The versions the model card tested. transformers 5.26 loads the remote code but decodes garbage ("< 9 9 9 ...").
+# exclude-newer = "2026-04-12T00:00:00Z"
+# ///
+"""Molmo3 inference server (8B and 4B). Serves the Three.js app in ./static and one /api/generate endpoint.
+
+    ./server.py [--model 8B|4B] [--port 8000] [--max-crops 8]
+
+`--model` is loaded at startup; the other one loads on the first request that names it.
+Device: CUDA if present, else Apple MPS, else CPU.
+"""
+import argparse, base64, io, json, os, re, threading, time
+
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")  # CPU fallback for any op MPS lacks
+
+import numpy as np
+import torch
+import uvicorn
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+from transformers import AutoModelForImageTextToText, AutoProcessor
+
+# key -> (repo, commit). The commit pins the weights and the remote code that trust_remote_code runs.
+MODELS = {
+    "8B": ("allenai/Molmo3-8B", "c142d44cd6a01715a847701b4e6c6c40a5476590"),
+    "4B": ("allenai/Molmo3-4B", "59552be9728184f8ed4a852100119619032ee864"),
+}
+MAX_IMAGES, MAX_FRAMES = 5, 128  # Ai2's multi-image example stops at 5; the processor's video limit is 128
+# Memory budget per request, checked from file sizes and image headers before any pixels are decoded.
+# 64 MP is 128 app frames (640x480) or five 12 MP photos: ~190 MB as RGB, twice that while a video is stacked.
+# Each request keeps one decoded copy of its images (two for a video, while its frames are stacked).
+MAX_FILE_BYTES, MAX_REQUEST_BYTES = 32 << 20, 256 << 20
+MAX_IMAGE_PIXELS, MAX_REQUEST_PIXELS = 25_000_000, 64_000_000
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--model", choices=list(MODELS), default="8B", help="loaded at startup, and the default for requests")
+ap.add_argument("--host", default="127.0.0.1")
+ap.add_argument("--port", type=int, default=8000)
+ap.add_argument("--max-crops", type=int, default=8, help="card: 8 default, 24 used in official evals")
+args = ap.parse_args()
+
+device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+dtype = torch.float32 if device == "cpu" else torch.bfloat16
+lock = threading.Lock()  # one load or generate at a time: one device
+loaded = {}  # MODELS key -> (processor, model); a loaded model stays in memory
+
+
+def load(name):
+    """The (processor, model) pair of one MODELS key, loaded on first use. Call it under `lock` once the server runs."""
+    if name not in loaded:
+        repo, revision = MODELS[name]
+        print(f"loading {repo} on {device} ({dtype})", flush=True)
+        t0 = time.time()
+        processor = AutoProcessor.from_pretrained(repo, revision=revision, trust_remote_code=True, max_crops=args.max_crops)
+        model = AutoModelForImageTextToText.from_pretrained(repo, revision=revision, trust_remote_code=True, dtype=dtype).to(device).eval()
+        loaded[name] = (processor, model)
+        print(f"loaded in {time.time() - t0:.0f}s", flush=True)
+    return loaded[name]
+
+
+load(args.model)
+app = FastAPI()
+
+
+def rgb(im):
+    """Decoded RGB pixels of a lazily opened image, without a copy when it already is RGB."""
+    im.load()
+    return im if im.mode == "RGB" else im.convert("RGB")
+
+
+def frame(im):
+    """One video frame as an RGB array; the decoded image is freed at once, so frames are not held twice."""
+    a = np.asarray(rgb(im))
+    im.close()
+    return a
+
+
+def mask_png(processor, rle) -> str:
+    mask = processor.rle_to_mask(rle)
+    buf = io.BytesIO()
+    Image.fromarray(mask.astype(np.uint8) * 255, "L").save(buf, "PNG")  # mask is boolean: no int64 temporary
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+DOPOINTS_CODES_RE = re.compile(r'<dopoints coords="[^"]*<\|POINT_LOC\|>([^<"]*)')
+
+
+def decode(processor, ids, grounding, media, intrinsics):
+    """`processor.decode`, plus DoPoints: the processor leaves `<dopoints>` tags undecoded, so decode them
+    as `<points>` tags. shortcut: assumes a DoPoints answer has no plain `<points>` tags; drop this once
+    the processor decodes `<dopoints>` itself. `media` is `{"images": [...]}` or `{"video": {...}}`."""
+    raw = processor.decode(ids, mode="string")
+    if "<dopoints" not in raw:
+        return processor.decode_text(raw, grounding, intrinsics=intrinsics, **media)
+    doc = processor.decode_text(raw.replace("<dopoints coords=", "<points coords=").replace("</dopoints>", "</points>"),
+                                grounding, intrinsics=intrinsics, **media)
+    # Numbers after each step's point: its id, then (tech report p.51) a flag and a unit motion (dx, dy, dz). Kept raw.
+    codes = iter(DOPOINTS_CODES_RE.findall(raw))
+    for el in doc["multi_modal"]:
+        if el["type"] == "points":
+            el.update(type="dopoints", motion_codes=next(codes, "").split())
+    doc["text"] = doc["text"].replace("<points id=", "<dopoints id=").replace("</points>", "</dopoints>")
+    return doc
+
+
+@app.post("/api/generate")
+def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model: str = Form(args.model),
+             points: str = Form(""), times: str = Form(""), hfov: float = Form(0), vfov: float = Form(0),
+             max_new_tokens: int = Form(512)):
+    """`image`: 1 to 5 images (repeat the field), or with `times` the frames of one video.
+    `model`: a MODELS key. `points`: JSON list of {x_norm, y_norm, mm_ix?, time?}; rendered as a tag at
+    `{points}` in the prompt (or appended). `mm_ix` is the image index, `time` the video time in seconds.
+    `times`: JSON list of seconds, one per frame. `hfov`/`vfov` (degrees): the known camera of the first
+    image (or of the video), used to lift 3D boxes into camera coordinates."""
+    if model not in MODELS:
+        raise HTTPException(400, f"model must be one of {list(MODELS)}")
+    if len(image) > (MAX_FRAMES if times else MAX_IMAGES):
+        raise HTTPException(400, f"send 1..{MAX_IMAGES} images, or 1..{MAX_FRAMES} frames with `times`")
+    sizes = [f.size or 0 for f in image]
+    if max(sizes) > MAX_FILE_BYTES or sum(sizes) > MAX_REQUEST_BYTES:
+        raise HTTPException(413, f"files must be at most {MAX_FILE_BYTES >> 20} MB each, {MAX_REQUEST_BYTES >> 20} MB in all")
+    try:
+        opened = [Image.open(f.file) for f in image]  # lazy: reads the header, not the pixels
+    except Exception as e:
+        raise HTTPException(400, f"not an image: {e}")
+    pixels = [w * h for w, h in (im.size for im in opened)]
+    if max(pixels) > MAX_IMAGE_PIXELS or sum(pixels) > MAX_REQUEST_PIXELS:
+        raise HTTPException(413, f"images must be at most {MAX_IMAGE_PIXELS // 10**6} MP each, {MAX_REQUEST_PIXELS // 10**6} MP in all")
+    if not 1 <= max_new_tokens <= 8192:
+        raise HTTPException(400, "max_new_tokens must be 1..8192")
+    if not (0 <= hfov < 180 and 0 <= vfov < 180):
+        raise HTTPException(400, "hfov and vfov must be 0..180 degrees (0 = unknown)")
+    try:
+        pts = [{"mm_ix": int(p.get("mm_ix", 0)), "time": float(p.get("time", 0)),
+                "x_norm": float(p["x_norm"]), "y_norm": float(p["y_norm"])} for p in json.loads(points or "[]")]
+    except Exception as e:
+        raise HTTPException(400, f"bad points: {e}")
+    if times:  # the images are the frames of one video
+        try:
+            stamps = [float(t) for t in json.loads(times)]
+        except Exception as e:
+            raise HTTPException(400, f"bad times: {e}")
+        if not (len(stamps) == len(opened) and all(np.isfinite(stamps)) and len({im.size for im in opened}) == 1):
+            raise HTTPException(400, f"a video needs 1..{MAX_FRAMES} frames of one size and one finite time per frame")
+    kind = "video" if times else "image"
+    n_media, size0 = (len(opened) if kind == "image" else 1), opened[0].size  # N images, or one video
+    intrinsics = None
+    if hfov > 0 and vfov > 0:  # the known FoV belongs to the first image (or the one video) only
+        intrinsics = [(hfov, vfov)] + [None] * (n_media - 1)
+
+    with lock:  # decode pixels here too, so only one request at a time holds decoded frames
+        try:
+            if kind == "video":
+                video = {"frames": np.stack([frame(im) for im in opened]), "timestamps": np.array(stamps)}
+                media, sent = {"video": video}, {"videos": [video]}
+            else:
+                imgs = [rgb(im) for im in opened]
+                media, sent = {"images": imgs}, {"images": imgs}
+        except Exception as e:  # e.g. a truncated file whose header was fine
+            raise HTTPException(400, f"not an image: {e}")
+        del opened  # only the decoded copies above stay alive
+        processor, net = load(model)  # one model's processor never decodes the other model's output
+        grounding = None
+        if pts:
+            try:
+                tag, grounding = processor.encode_document({"type": "points", "coordinates": pts}, **sent)
+            except ValueError as e:  # e.g. mm_ix names an image that was not sent
+                raise HTTPException(400, f"bad points: {e}")
+            prompt = prompt.replace("{points}", tag) if "{points}" in prompt else f"{prompt} {tag}"
+        content = [{"type": kind}] * n_media + [{"type": "text", "text": prompt}]
+        message = {"role": "user", "content": content}
+        if grounding is not None:
+            message["grounding"] = grounding
+        t = time.time()
+        inputs = processor.apply_chat_template([message], tokenize=True, **sent).to(device)
+        with torch.inference_mode():
+            out = net.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
+                               return_dict_in_generate=True)
+        ids = out.sequences[0, inputs["input_ids"].shape[1]:]
+        doc = decode(processor, ids, out.grounding[0], media, intrinsics)
+        secs = time.time() - t
+    for el in doc.get("multi_modal", []):
+        if el.get("type") == "segmentation":
+            el["mask_png"] = [mask_png(processor, r) for r in el.get("masks") or []]
+    doc.update(model=model, prompt=prompt, image_size=list(size0), seconds=round(secs, 2), new_tokens=int(ids.shape[0]))
+    print(f"{secs:6.1f}s {ids.shape[0]:4d} tok  {model} {len(image)} {kind}  {prompt[:80]!r}", flush=True)
+    return Response(json.dumps(doc, default=float), media_type="application/json")
+
+
+app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"), html=True))
+
+if __name__ == "__main__":
+    uvicorn.run(app, host=args.host, port=args.port)

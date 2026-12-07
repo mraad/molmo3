@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Molmo3 local server and 3D explorer</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1d1d1f; --bg: #fff; --muted: #666; --line: #ccc; --code: #f4f4f4; --warn: #fff4e5; --warnline: #e69500; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #e6e6e6; --bg: #161616; --muted: #999; --line: #444; --code: #222; --warn: #2e2410; --warnline: #c88400; } }
+  body { max-width: 900px; margin: 2em auto; padding: 0 1em; font: 16px/1.55 system-ui, -apple-system, sans-serif; color: var(--fg); background: var(--bg); }
+  h1, h2, h3 { line-height: 1.25; } h2 { margin-top: 2em; border-bottom: 1px solid var(--line); padding-bottom: .2em; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
+  code { background: var(--code); padding: .1em .3em; border-radius: 3px; }
+  pre { background: var(--code); padding: .8em; overflow-x: auto; border-radius: 4px; } pre code { padding: 0; background: none; }
+  table { border-collapse: collapse; width: 100%; margin: 1em 0; font-size: .93em; }
+  th, td { border: 1px solid var(--line); padding: .35em .55em; text-align: left; vertical-align: top; }
+  th { background: var(--code); }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  figure { margin: 1.5em 0; } figcaption { color: var(--muted); font-size: .9em; margin-top: .3em; }
+  .warning, .caution { background: var(--warn); border-left: 4px solid var(--warnline); padding: .6em .8em; }
+  .meta { color: var(--muted); font-size: .9em; }
+  nav ol { columns: 2; }
+  svg text { font: 13px system-ui, sans-serif; fill: currentColor; }
+</style>
+</head>
+<body>
+
+<h1>Molmo3 local server and 3D explorer</h1>
+<p class="meta">Last updated: 2026-12-07</p>
+
+<nav>
+<h2 id="contents">Contents</h2>
+<ol>
+  <li><a href="#overview">Overview</a> (<a href="#model">the model</a>)</li>
+  <li><a href="#architecture">Architecture</a></li>
+  <li><a href="#requirements">Requirements</a></li>
+  <li><a href="#installation">Installation</a></li>
+  <li><a href="#configuration">Configuration</a></li>
+  <li><a href="#usage">Usage</a></li>
+  <li><a href="#results">Results</a></li>
+  <li><a href="#troubleshooting">Troubleshooting</a></li>
+  <li><a href="#limitations">Limitations</a></li>
+  <li><a href="#reference">Reference</a></li>
+</ol>
+</nav>
+
+<h2 id="overview">1. Overview</h2>
+<p>This project runs the <a href="https://huggingface.co/allenai/Molmo3-8B">allenai/Molmo3-8B</a> and <a href="https://huggingface.co/allenai/Molmo3-4B">allenai/Molmo3-4B</a> vision-language models on your own computer.
+The input is one image, 2 to 5 images of one scene, or one video.
+It has two parts:</p>
+<ul>
+  <li>The <strong>server</strong> (<code>server.py</code>). It loads the model and answers one HTTP endpoint.</li>
+  <li>The <strong>app</strong> (<code>static/</code>). It is a browser page that uses Three.js. It shows the 2D and 3D results around the model camera.</li>
+</ul>
+<p>Molmo3 gives text, and also <strong>grounded</strong> results. A grounded result is tied to pixels in the image: points, masks, depth, surface normals, and 3D boxes.
+The app puts these results in a 3D scene so that you can examine them from any angle.</p>
+<p>Terms used in this document:</p>
+<table>
+  <tr><th>Term</th><th>Meaning</th></tr>
+  <tr><td>answer</td><td>The JSON object that the server returns for one request: text plus grounded elements.</td></tr>
+  <tr><td>point</td><td>A position in the image, as normalized coordinates <code>x_norm</code>, <code>y_norm</code> (0 to 1, origin at top left).</td></tr>
+  <tr><td>FoV</td><td>Field of view. The horizontal (<code>hfov</code>) and vertical (<code>vfov</code>) angles of the camera, in degrees.</td></tr>
+  <tr><td>depth sample</td><td>The metric distance (meters) from the camera to the scene at one point.</td></tr>
+  <tr><td>DoPoints</td><td>A Molmo3 answer that gives step-by-step instructions, with one point per step.</td></tr>
+  <tr><td>view</td><td>One of the images that you upload together, or one frame of a video. Image 1 is the first view.</td></tr>
+  <tr><td>distance</td><td>The depth of a point along the camera axis, in meters. It is not the straight-line distance from the camera.</td></tr>
+</table>
+
+<h3 id="model">1.1 The model</h3>
+<p>Ai2 announced Molmo 3 on 2026-12-03 in the blog post
+<a href="https://allenai.org/blog/molmo3">Molmo 3: Bringing 3D understanding and grounding to an open vision-language model</a>.
+The facts in this section come from that post. This project did not reproduce them.</p>
+<ul>
+  <li>Sizes: Molmo 3 4B and 8B. Ai2 releases the weights, the training data and the training code.</li>
+  <li>3D tasks: distance to an object, surface orientation (normals), 3D bounding boxes, and the same point across camera views, including when it is hidden.</li>
+  <li>2D tasks: pointing and segmentation. Segmentation uses a mask token in the model, not a separate segmentation model.</li>
+  <li>Pointing uses special tokens (the MolmoPoint architecture), not coordinates written as text.</li>
+  <li>The model gives a confidence for each grounding. You can set a threshold for "no match".</li>
+  <li>DoPoints: step-by-step instructions with one point and one motion per step. The post names four motion types: holding, moving in a direction across the image, pressing inward, and pulling outward. The technical report (page 51) gives the numbers after each point as a flag and a unit motion (dx, dy, dz). This project did not check that page.</li>
+  <li>The post gives no prompt templates and no trajectory prompt. The prompts in this project come from the model card.</li>
+</ul>
+<p>Results that Ai2 reports for the 8B model on the tasks that this app shows (the competitor names are as written in the post):</p>
+<table>
+  <tr><th>Benchmark</th><th>Metric</th><th>Molmo 3 8B</th><th>Best other model in the post</th></tr>
+  <tr><td>Depth-Eval (17 datasets)</td><td>% of point depths within a factor of 1.25</td><td class="n">83.0</td><td>Gemini 4 Argon 62.0</td></tr>
+  <tr><td>Normal-Eval (full)</td><td>% of normals within 11.25°</td><td class="n">75.4</td><td>Metric3D v2 70.6</td></tr>
+  <tr><td>Distance-Eval</td><td>% of 3D distances within a factor of 1.25</td><td class="n">76.0</td><td>Gemini 4 Argon 58.3</td></tr>
+  <tr><td>3D MVP-Eval</td><td>score (0 = chance)</td><td class="n">66.6</td><td>GPT-6 Astra 12.3</td></tr>
+  <tr><td>PixMoPoints-Eval2, pointing</td><td>F1</td><td class="n">86.8</td><td>Gemini 4 Argon 89.0</td></tr>
+  <tr><td>PixMoPoints-Eval2, segmentation</td><td>mIoU</td><td class="n">68.7</td><td>Gemini 4 Argon 69.5</td></tr>
+</table>
+<p>Other links from the post: <a href="https://allenai.org/papers/molmo3">technical report</a>,
+<a href="https://huggingface.co/collections/allenai/molmo3">models and data</a>,
+<a href="https://github.com/allenai/molmo3">code</a>,
+<a href="https://playground.allenai.org/?model=molmo3-8b">demo</a>.</p>
+<p>The post shows results as annotated 2D pictures and charts. This app shows the same results in two views. The <strong>2D view</strong> draws them on the picture. The <strong>3D view</strong> places them in a scene around the model camera.</p>
+<p>The two model sizes, as this project loads them (bf16). The GPU memory was measured on spark3 with <code>nvidia-smi</code>, immediately after the load of one model:</p>
+<table>
+  <tr><th>Key</th><th>Model repo</th><th>Pinned commit</th><th>Download, fp32 (GB)</th><th>Weights in memory, bf16 (GB)</th><th>GPU memory on spark3 after load (MiB)</th></tr>
+  <tr><td><code>8B</code></td><td><code>allenai/Molmo3-8B</code></td><td><code>c142d44cd6a01715a847701b4e6c6c40a5476590</code></td><td class="n">35</td><td class="n">17.4</td><td class="n">16806</td></tr>
+  <tr><td><code>4B</code></td><td><code>allenai/Molmo3-4B</code></td><td><code>59552be9728184f8ed4a852100119619032ee864</code></td><td class="n">19.5</td><td class="n">9.8</td><td class="n">9566</td></tr>
+</table>
+<p>With the two models loaded and after the test runs, the server process used 27727 MiB of GPU memory.</p>
+<p>The two repos have the same model code, chat template, tokenizer and processor settings. Thus one server code path serves the two sizes.</p>
+<p>The post has five video clips. They are screen recordings of Ai2's interactive explainer. No clip shows a video as model input.
+The five playback IDs were checked on 2026-12-07: each one is in the post, and each thumbnail returns HTTP 200. The lengths and the content descriptions were not checked again.</p>
+<table>
+  <tr><th>Clip (Mux playback ID)</th><th>Length (s)</th><th>Content</th><th>In this app</th></tr>
+  <tr><td><code>QKnVsR3MCvFwQqHjBHP2Tf127vv900H602</code></td><td class="n">139.5</td><td>Main walkthrough of the explainer.</td><td>All tasks. The same point across views is the task "Multi-view point".</td></tr>
+  <tr><td><code>Kd9BHN3X4tJE01OSb1rjHsXbC7hc3wfOW</code></td><td class="n">20.9</td><td>Segmentation.</td><td>Task "Segment".</td></tr>
+  <tr><td><code>u2McY1mgYWrzWDhFJ00AK00DluwvVt75lo</code></td><td class="n">28.6</td><td>DoPoints on a kettle.</td><td>Task "DoPoints".</td></tr>
+  <tr><td><code>EubenvETr01hEX02SQhAqh00yVCQsl3WqjW</code></td><td class="n">25.9</td><td>Spatial questions.</td><td>Task "Spatial QA".</td></tr>
+  <tr><td><code>klzuVpfFtVBZUe7e9W5023azBijpm934c</code></td><td class="n">17.0</td><td>3D boxes.</td><td>Task "3D bounding boxes".</td></tr>
+</table>
+<p>The 3D room in the explainer comes from MoGe-3, a different model. Molmo3 gives no dense 3D scene. This app builds its depth surface from Molmo3 depth samples only.</p>
+
+<h2 id="architecture">2. Architecture</h2>
+
+<figure>
+<svg viewBox="0 0 820 230" width="800" style="max-width:100%;height:auto" role="img" aria-label="Data flow: the app sends images or video frames, model key, prompt, points and FoV to the server; the server runs the model and returns the answer; the app places results in the 3D scene.">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <rect x="10" y="40" width="220" height="150" rx="8"/>
+    <rect x="300" y="40" width="220" height="150" rx="8"/>
+    <rect x="590" y="40" width="220" height="150" rx="8"/>
+    <path d="M230 85 H298" marker-end="url(#ar)"/>
+    <path d="M300 145 H232" marker-end="url(#ar)"/>
+    <path d="M520 85 H588" marker-end="url(#ar)"/>
+    <path d="M590 145 H522" marker-end="url(#ar)"/>
+  </g>
+  <text x="120" y="30" text-anchor="middle" font-weight="bold">App (browser)</text>
+  <text x="20" y="70">static/index.html, app.js</text>
+  <text x="20" y="110">state: images, FoV,</text>
+  <text x="20" y="128">depth samples, clicks,</text>
+  <text x="20" y="146">last answer</text>
+  <text x="20" y="176">Three.js scene</text>
+  <text x="410" y="30" text-anchor="middle" font-weight="bold">Server (server.py)</text>
+  <text x="310" y="70">FastAPI + uvicorn</text>
+  <text x="310" y="110">POST /api/generate</text>
+  <text x="310" y="128">encode points, lock,</text>
+  <text x="310" y="146">generate, decode,</text>
+  <text x="310" y="164">add mask_png</text>
+  <text x="700" y="30" text-anchor="middle" font-weight="bold">Model</text>
+  <text x="600" y="70">Molmo3 8B or 4B, bf16</text>
+  <text x="600" y="110">CUDA, else MPS,</text>
+  <text x="600" y="128">else CPU (fp32)</text>
+  <text x="264" y="78" text-anchor="middle" font-size="11">request</text>
+  <text x="264" y="162" text-anchor="middle" font-size="11">answer</text>
+  <text x="554" y="78" text-anchor="middle" font-size="11">tokens</text>
+  <text x="554" y="162" text-anchor="middle" font-size="11">ids</text>
+</svg>
+<figcaption>Figure 1. Data flow. The app sends the images (or the video frames and their times), the model key, the prompt, optional points and the known FoV. The server returns the decoded answer.</figcaption>
+</figure>
+
+<h3 id="arch-server">2.1 Server</h3>
+<ul>
+  <li>The server has one endpoint, <code>POST /api/generate</code>. The prompt alone selects the task.</li>
+  <li>The table <code>MODELS</code> in <code>server.py</code> maps the keys <code>8B</code> and <code>4B</code> to a model repo and a pinned commit (see <a href="#model">1.1</a>). A request names a key, never a repo.</li>
+  <li>The server loads the <code>--model</code> key at startup. It loads the other model on the first request that names it. A loaded model stays in memory.</li>
+  <li>Each model has its own processor. The server decodes an answer only with the processor of the model that made it.</li>
+  <li>A request has 1 to 5 images. The server puts one image item per file before the text. The model sees them as <code>Image 1</code>, <code>Image 2</code>, and so on.</li>
+  <li>If the request has <code>times</code>, the images are the frames of one video. The server stacks them into one video item (<code>frames</code> and <code>timestamps</code>). It does not decode video files, so it needs no video library.</li>
+  <li>If the request has points, the server encodes them with <code>processor.encode_document</code>. The tag replaces <code>{points}</code> in the prompt. If the prompt has no <code>{points}</code>, the server appends the tag. A point names its image with <code>mm_ix</code>, or its video time with <code>time</code>.</li>
+  <li>If the request has <code>hfov</code> and <code>vfov</code> above 0, the server passes them as the camera intrinsics of the first image (or of the video) to the decoder. The decoder uses them to lift 3D boxes into camera coordinates.</li>
+  <li>One global lock lets only one model load or one generation run at a time.</li>
+  <li>The server checks the size limits (see <a href="#cfg-api">5.2</a>) from the file sizes and the image headers. Then it decodes the pixels inside the lock. Thus only one request at a time holds decoded images: one copy of each image, or two copies of the frames while a video is stacked.</li>
+  <li>Decoding is greedy (<code>do_sample=False</code>).</li>
+  <li>For each segmentation element, the server adds <code>mask_png</code>: one grayscale PNG data URL per mask.</li>
+  <li>The processor does not decode <code>&lt;dopoints&gt;</code> tags. The server renames them to <code>&lt;points&gt;</code>, decodes them, and labels the elements <code>dopoints</code>. It also adds the raw <code>motion_codes</code> (see <a href="#ref-elements">10.3</a>).</li>
+</ul>
+
+<h3 id="arch-frame">2.2 Coordinate frame</h3>
+<p>The model camera frame is x right, y down, z forward (meters).
+The scene frame is that frame flipped by D = diag(1, −1, −1).
+Thus the camera is at the origin and looks down −Z, as a Three.js camera does.
+A box rotation R becomes D·R·D in the scene.</p>
+<p>The function <code>unproject(u, v, d)</code> in <code>static/app.js</code> is the only 2D-to-3D path:</p>
+<pre><code>x =  (u − 0.5) · 2 · tan(hfov/2) · d
+y = −(v − 0.5) · 2 · tan(vfov/2) · d
+z = −d</code></pre>
+
+<h3 id="arch-app">2.3 App data flow</h3>
+<ol>
+  <li>You upload 1 to 5 images, or one video. For a video, <code>sampleVideo</code> samples the frames in the browser (see <a href="#use-video">6.6</a>). The app resets the state and assumes hfov = 60°. It calculates vfov from the aspect ratio of image 1.</li>
+  <li>You run a task. <code>callModel</code> sends all the images (or the frames and their times) and the model key. If the FoV is known, the request includes it.</li>
+  <li><code>showDoc</code> receives the answer. It decodes all masks once, in parallel, at the size of the preview canvas. If no FoV is known and the answer has a camera, the app adopts that camera.</li>
+  <li><code>rebuildScene</code> runs when the depth or the FoV changes. It rebuilds the camera, the frustum, the image plane and the depth surface. Then it calls <code>placeResults</code>.</li>
+  <li><code>placeResults</code> rebuilds the 3D results, the 2D overlays and the answer text from the last answer.</li>
+  <li><code>redraw</code> draws the selected view (<code>state.view</code>) with only the masks, overlays and clicks of that view.</li>
+</ol>
+<p>Image 1 owns the 3D scene and the depth samples. "Detect depth" sends only image 1. Results on other images, and all video results, are 2D overlays only.
+<code>viewOf</code> gives the view of a coordinate: its <code>mm_ix</code>, or for a video the frame nearest to its <code>time</code>.</p>
+<p>"Detect depth" reads the model list once, when you click it. Its FoV request and its depth request go to that one model, even if you change the list while it runs.</p>
+<p>A change of model resets nothing. The FoV, the depth samples and the last answer stay. Thus you can compare the two models on one scene. Run "Detect depth" again to get the depth from the other model.</p>
+<p>The app places each grounded point at one of three depths, in this order:</p>
+<ol>
+  <li>The depth that the model gave for that point.</li>
+  <li>Else, the depth surface at that pixel.</li>
+  <li>Else, the far plane (the largest depth sample, or 3 m if there are no samples).</li>
+</ol>
+<p>The model gives no dense depth map. "Detect depth" asks for the FoV, then for the depth at an N×N grid of points.
+The app interpolates the depth samples with inverse distance weighting (weight 1/r⁴) to make a surface.
+The model returns points sorted by position, not in input order. The app uses the returned coordinates as they are.</p>
+<p>Once an FoV is known, the app keeps it for the whole image. The model gives different FoVs for different tasks.
+The app appends the known FoV to the 3D box prompt, for example <code>Find the 3D boxes for cup, vfov=26.48 and hfov=38.93.</code></p>
+<p>Rendering is on demand. No frame loop runs. The <code>#preview</code> canvas is also the texture of the image plane and the depth surface. The app sends the texture to the GPU only while the 3D scene shows. While the 2D view shows, it copies the preview canvas into the 2D view.</p>
+<p>One rule, <code>in3d</code>, decides which view has a 3D scene: image 1 of an image upload. The distance labels and the 3D placement use this rule.</p>
+<p>Error messages for the user (for example a refused upload, or an HTTP 4xx answer) show in the status line in red. The app writes only unexpected errors to the browser console.</p>
+
+<h2 id="requirements">3. Requirements</h2>
+<table>
+  <tr><th>Item</th><th>Requirement</th></tr>
+  <tr><td>Hardware</td><td>NVIDIA GPU (CUDA), or Apple silicon (MPS), or CPU. Tested on two nodes: <code>spark3</code> (NVIDIA DGX Spark, GB10 GPU, aarch64, 121 GB unified memory, driver 580.196.07, CUDA 13.0) and an Apple M4 Max with 128 GB memory.</td></tr>
+  <tr><td>Memory</td><td>About 17 GB (8B) or 10 GB (4B) for the bf16 weights. About 27 GB when the two models are loaded. On CPU the server uses fp32 (unverified size, more than bf16).</td></tr>
+  <tr><td>Disk</td><td>35 GB (8B) and 19.5 GB (4B) for the fp32 downloads in the Hugging Face cache.</td></tr>
+  <tr><td>Python</td><td>3.11 or 3.12 (<code>requires-python = "&gt;=3.11,&lt;3.13"</code>).</td></tr>
+  <tr><td>uv</td><td>Required. <code>server.py</code> and <code>tests/e2e.py</code> are uv scripts with inline dependencies.</td></tr>
+  <tr><td>torch build on spark3</td><td>uv installs <code>torch 2.11.0+cu130</code>. Its arch list stops at <code>sm_120</code>, but it runs on the GB10 (<code>sm_121</code>). A bf16 matrix product on the GPU was checked.</td></tr>
+  <tr><td>Pinned packages</td><td><code>transformers==5.5.3</code>, <code>torch==2.11.*</code>, <code>torchvision</code>, <code>numpy</code>, <code>pillow</code>, <code>fastapi</code>, <code>uvicorn</code>, <code>python-multipart</code>. uv <code>exclude-newer = 2026-04-12T00:00:00Z</code>.</td></tr>
+  <tr><td>Browser</td><td>A browser with WebGL and ES module import maps. The app loads Three.js 0.170.0 from <code>cdn.jsdelivr.net</code>, so it needs network access.</td></tr>
+  <tr><td>Tests</td><td><code>curl</code> and <code>python3</code> for <code>smoke.sh</code>. Google Chrome for <code>tests/e2e.py</code> (Playwright uses <code>channel="chrome"</code>).</td></tr>
+</table>
+<p class="caution">Do not loosen the version pins or change the commits in <code>MODELS</code>. With transformers 5.26 the model loads, but every answer decodes as <code>&lt; 9 9 9 ...</code>. Newer transitive packages (for example <code>kernels</code>) break transformers 5.5.3 at import.</p>
+
+<h2 id="installation">4. Installation</h2>
+<p>The GPU node <code>spark3</code> runs the server. The server also serves the app. Your workstation opens the app through an SSH tunnel. The server listens only on <code>127.0.0.1</code> of <code>spark3</code>.</p>
+<h3 id="install-spark3">4.1 Server on spark3 (GPU)</h3>
+<ol>
+  <li>On the workstation, copy the project to <code>spark3</code>:
+<pre><code>rsync -a --exclude .git --exclude results --exclude .DS_Store --exclude .claude ./ spark3:GWorkspace/molmo3/</code></pre></li>
+  <li>Open a shell on the node: <code>ssh spark3</code>.</li>
+  <li>Go to the project folder: <code>cd ~/GWorkspace/molmo3</code>.</li>
+  <li>Make the log folder: <code>mkdir -p logs</code>.</li>
+  <li>Start the server in a tmux session:
+<pre><code>tmux new-session -d -s molmo3 \
+  "PATH=$HOME/.local/bin:$PATH HF_MODULES_CACHE=$HOME/GWorkspace/molmo3/.hf_modules ./server.py 2&gt;&amp;1 | tee logs/server.log"</code></pre></li>
+  <li>Wait for the log line <code>loaded in &lt;N&gt;s</code>: <code>tail -f logs/server.log</code>. The log shows <code>loading allenai/Molmo3-8B on cuda (torch.bfloat16)</code>.</li>
+  <li>Optional: download the 4B weights before the first 4B request. Start the server one time with <code>./server.py --model 4B</code>. Wait for <code>loaded in &lt;N&gt;s</code>. Then stop it and start it again without the flag.</li>
+</ol>
+<p class="caution">Copy the project again after each change to <code>static/</code>. The server on spark3 serves its own copy. If you do not copy it, the browser gets the old app.</p>
+<p>The tmux command does not read the login profile. <code>PATH</code> must include <code>~/.local/bin</code>, where <code>uv</code> is installed.</p>
+<p class="caution">Set <code>HF_MODULES_CACHE</code> on spark3. The default folder <code>~/.cache/huggingface/modules</code> belongs to root on that node. Without the setting, the server stops with <code>PermissionError: [Errno 13]</code>.</p>
+<h3 id="install-tunnel">4.2 Open the app through the tunnel</h3>
+<ol>
+  <li>On the workstation, start the tunnel: <code>ssh -N -L 8000:127.0.0.1:8000 spark3</code>.</li>
+  <li>Open <code>http://127.0.0.1:8000</code> in the browser.</li>
+</ol>
+<p>The tests use the same URL, so they run unchanged through the tunnel.</p>
+<h3 id="install-stop">4.3 Stop the server</h3>
+<ol>
+  <li>Stop the tmux session: <code>ssh spark3 tmux kill-session -t molmo3</code>.</li>
+  <li>Stop the tunnel: press Ctrl-C in its terminal.</li>
+</ol>
+<h3 id="install-local">4.4 Server on the workstation (MPS or CUDA)</h3>
+<ol>
+  <li>Install <a href="https://docs.astral.sh/uv/">uv</a>.</li>
+  <li>Go to the project folder: <code>cd molmo3</code>.</li>
+  <li>Start the server: <code>./server.py</code>. On the first run, uv installs the pinned packages and Hugging Face downloads the weights (35 GB).</li>
+  <li>Wait for the log line <code>loaded in &lt;N&gt;s</code>. The server then listens on <code>http://127.0.0.1:8000</code>.</li>
+</ol>
+<pre><code>$ ./server.py
+loading allenai/Molmo3-8B on mps (torch.bfloat16)
+loaded in &lt;N&gt;s</code></pre>
+<p>Each request then writes one log line: seconds, new tokens, the model key, the number of images or video frames, and the start of the prompt.</p>
+
+<h2 id="configuration">5. Configuration</h2>
+<h3 id="cfg-server">5.1 Server flags</h3>
+<table>
+  <tr><th>Flag</th><th>Type</th><th>Default</th><th>Effect</th></tr>
+  <tr><td><code>--model</code></td><td><code>8B</code> or <code>4B</code></td><td><code>8B</code></td><td>The model that the server loads at startup. It is also the default for a request without <code>model</code>. The server loads the other model on its first use. The commits in <code>MODELS</code> pin the weights and the remote model code that <code>trust_remote_code</code> runs. There is no <code>--revision</code> flag.</td></tr>
+  <tr><td><code>--host</code></td><td>string</td><td><code>127.0.0.1</code></td><td>Bind address.</td></tr>
+  <tr><td><code>--port</code></td><td>int</td><td><code>8000</code></td><td>Bind port.</td></tr>
+  <tr><td><code>--max-crops</code></td><td>int</td><td><code>8</code></td><td>Image crops for the processor. The model card uses 24 in its evaluations. More crops are slower.</td></tr>
+</table>
+<p>Environment: the server sets <code>PYTORCH_ENABLE_MPS_FALLBACK=1</code> if it is not set. Operations that MPS does not support then run on the CPU.</p>
+<p>Device and data type: CUDA if present, else MPS, else CPU. bf16 on CUDA and MPS, fp32 on CPU.</p>
+
+<h3 id="cfg-api">5.2 Request fields</h3>
+<table>
+  <tr><th>Field</th><th>Type</th><th>Default</th><th>Effect</th></tr>
+  <tr><td><code>image</code></td><td>file, 1 to 5 times</td><td>required</td><td>Any image that Pillow opens. The server converts it to RGB. Repeat the field to send more images. The order of the fields is the image order. With <code>times</code>, the limit is 128 files.</td></tr>
+  <tr><td><code>model</code></td><td>string</td><td>the <code>--model</code> key</td><td><code>8B</code> or <code>4B</code>.</td></tr>
+  <tr><td><code>prompt</code></td><td>string</td><td>required</td><td>The task text. <code>{points}</code> marks where the point tag goes.</td></tr>
+  <tr><td><code>points</code></td><td>JSON string</td><td><code>""</code></td><td>List of <code>{"x_norm": .., "y_norm": ..}</code>. Optional <code>mm_ix</code>: the image index, from 0 (default 0). Optional <code>time</code>: the video time in seconds (default 0). The server uses the frame nearest to that time.</td></tr>
+  <tr><td><code>times</code></td><td>JSON string</td><td><code>""</code></td><td>List of seconds, one for each <code>image</code>. When it is present, the images are the frames of one video. All frames must have the same size. Limit: 128 frames.</td></tr>
+  <tr><td><code>hfov</code>, <code>vfov</code></td><td>float, degrees</td><td><code>0</code></td><td>Known camera FoV of the first image, or of the video. Range 0 to less than 180. 0 means unknown. Both must be above 0 to take effect.</td></tr>
+  <tr><td><code>max_new_tokens</code></td><td>int</td><td><code>512</code></td><td>Generation limit. Range 1 to 8192.</td></tr>
+</table>
+<p>Size limits for one request. The server checks them from the file sizes and the image headers, before it decodes any pixels:</p>
+<table>
+  <tr><th>Limit</th><th>Value</th></tr>
+  <tr><td>Images, or video frames with <code>times</code></td><td>1 to 5 images, or 1 to 128 frames</td></tr>
+  <tr><td>Bytes per file</td><td>32 MB</td></tr>
+  <tr><td>Bytes per request</td><td>256 MB</td></tr>
+  <tr><td>Pixels per image</td><td>25 MP (megapixels)</td></tr>
+  <tr><td>Pixels per request</td><td>64 MP (for example 128 app frames of 640×480 px, or five 12 MP photos)</td></tr>
+</table>
+
+<h3 id="cfg-app">5.3 App settings</h3>
+<table>
+  <tr><th>Setting</th><th>Value</th><th>Where</th></tr>
+  <tr><td>Model</td><td><code>8B</code> (default) or <code>4B</code></td><td>"Model" list</td></tr>
+  <tr><td>Images in one upload</td><td>1 to 5</td><td><code>MAX_IMAGES</code></td></tr>
+  <tr><td>Video sampling</td><td>one frame each 0.5 s. If that gives more than the frame limit, the frames are spaced equally over the video.</td><td><code>sampleVideo</code></td></tr>
+  <tr><td>Video frame limit</td><td>2 to 128, default 32</td><td>number field below the file button (<code>min</code>, <code>max</code> and <code>value</code> in <code>index.html</code>)</td></tr>
+  <tr><td>Video frame width</td><td>video width, max 640 px (the model resizes each frame to 378 × 378 px)</td><td><code>sampleVideo</code></td></tr>
+  <tr><td>Assumed FoV before one is known</td><td>hfov 60°, vfov from the aspect ratio of image 1</td><td><code>$('file').onchange</code></td></tr>
+  <tr><td>Depth grid N</td><td>2 to 12, default 8</td><td>"Depth grid" input (<code>min</code>, <code>max</code> and <code>value</code> in <code>index.html</code>)</td></tr>
+  <tr><td>Token limit, caption, DoPoints and "Video: describe"</td><td>1024</td><td><code>runTask</code></td></tr>
+  <tr><td>Token limit, "Video: track"</td><td>2048</td><td><code>runTask</code></td></tr>
+  <tr><td>Token limit, other tasks</td><td>512</td><td><code>runTask</code></td></tr>
+  <tr><td>Token limit, FoV request in "Detect depth"</td><td>64</td><td><code>detectDepth</code></td></tr>
+  <tr><td>Token limit, depth grid</td><td>64 + 24·N²</td><td><code>detectDepth</code></td></tr>
+  <tr><td>Preview canvas width</td><td>width of the selected view, max 2048 px</td><td><code>setView</code></td></tr>
+  <tr><td>Mask resolution in the app</td><td>the size of the preview canvas</td><td><code>maskCanvas</code></td></tr>
+</table>
+
+<h2 id="usage">6. Usage</h2>
+<h3 id="use-app">6.1 Use the app</h3>
+<ol>
+  <li>Start the server (see <a href="#installation">Installation</a>).</li>
+  <li>Open <code>http://127.0.0.1:8000</code> in the browser.</li>
+  <li>Upload an image. The status shows <code>W×H loaded.</code></li>
+  <li>Select the model: <code>8B</code> or <code>4B</code>. The first request to a model that is not loaded takes longer.</li>
+  <li>Set the depth grid N. Use a small N first. On spark3, each point takes about 1.1 s with 8B and 0.7 s with 4B.</li>
+  <li>Click "Detect depth". The status shows <code>Depth done in …s.</code> The answer box shows the FoV and the depth range.</li>
+  <li>Select a task.</li>
+  <li>Type the object or the question.</li>
+  <li>Examine the prompt. You can edit it.</li>
+  <li>Click "Run task". The status shows <code>Done in …s (8B, … tokens).</code> It names the model that gave the answer.</li>
+</ol>
+
+<figure>
+<img src="images/depth.jpg" width="600" style="max-width:100%;height:auto" alt="App in camera view after Detect depth on the coffee image. Green dots mark the 6 by 6 depth samples. A red sphere marks the spoon point, with the label ~0.61 m.">
+<figcaption>Figure 2. Camera view after "Detect depth" with a 6×6 grid on <code>sk_coffee.png</code>. FoV 38.9° × 26.5°, 36/36 depth samples, 0.51–1.33 m. The label <code>~0.61 m</code> is the distance of the spoon point, estimated from the depth surface.</figcaption>
+</figure>
+
+<p>For tasks "at clicked points", click the preview image first. Each click adds one point (a white cross). "Clear points" removes them.</p>
+
+<h3 id="use-tasks">6.2 Tasks</h3>
+<p><code>{q}</code> is the text from the "Object / question" field. <code>{points}</code> is the tag for your clicked points. <code>{n}</code> is the number of images.</p>
+<table>
+  <tr><th>Task</th><th>Prompt</th><th>Element type in the answer</th></tr>
+  <tr><td>Caption</td><td><code>Describe this image.</code></td><td>text only</td></tr>
+  <tr><td>Question answering</td><td><code>{q}</code></td><td>text</td></tr>
+  <tr><td>Point</td><td><code>Point to the {q}.</code></td><td><code>points</code></td></tr>
+  <tr><td>Count</td><td><code>How many {q} are there?</code></td><td><code>points</code></td></tr>
+  <tr><td>Segment</td><td><code>Segment the {q}.</code></td><td><code>segmentation</code> (+ <code>mask_png</code>)</td></tr>
+  <tr><td>Depth of object</td><td><code>Point to the {q} and tell me how far each is from the camera.</code></td><td><code>points_3d</code> (meters)</td></tr>
+  <tr><td>Surface normals of object</td><td><code>Point to the {q} and give the surface normal at each.</code></td><td><code>points_normal</code></td></tr>
+  <tr><td>3D bounding boxes</td><td><code>Find the 3D boxes for {q}.</code></td><td><code>bounding_boxes_3d</code>, <code>camera_intrinsics</code></td></tr>
+  <tr><td>Camera field of view</td><td><code>Give the horizontal and vertical field of view of this image, in degrees.</code></td><td><code>camera_intrinsics</code></td></tr>
+  <tr><td>Depth at clicked points</td><td><code>What is the depth of {points}?</code></td><td><code>points_3d</code></td></tr>
+  <tr><td>Normals at clicked points</td><td><code>What is the surface normal at each of these points? {points}</code></td><td><code>points_normal</code></td></tr>
+  <tr><td>Affordance</td><td><code>Point to where I should grasp the {q}.</code></td><td><code>points</code></td></tr>
+  <tr><td>Trajectory (unverified)</td><td><code>Draw the trajectory to {q}.</code></td><td>single points in tests</td></tr>
+  <tr><td>DoPoints</td><td><code>Give step-by-step instructions, with points, to {q}.</code></td><td><code>dopoints</code> (one per step)</td></tr>
+  <tr><td>Spatial QA</td><td><code>{q}</code></td><td>text</td></tr>
+  <tr><td>Multi-view point (2 to 5 images)</td><td><code>Track this point from Image 1 through all {n} images: {points}</code></td><td><code>points</code>, one element for each image where the point is visible</td></tr>
+  <tr><td>Video: describe</td><td><code>Describe this video.</code></td><td>text only</td></tr>
+  <tr><td>Video: track</td><td><code>Track the {q}.</code></td><td><code>video_tracks</code></td></tr>
+</table>
+<p>The other tasks also accept a video or more than one image. For example, "Point" on a video gives <code>video_points</code>. For a video, the model gives no masks.</p>
+
+<h3 id="use-2d">6.3 2D view and 3D view</h3>
+<p>The main area shows the 3D scene. Click <strong>2D image</strong> to show the picture with the results drawn on it, as in the figures of the blog post. Click <strong>3D scene</strong> to go back. "Camera view" and "Overview" also go back to the 3D scene.</p>
+<p>The 2D view shows:</p>
+<ul>
+  <li>Grounded points as colored dots.</li>
+  <li>Masks as colored areas.</li>
+  <li>Paths (ordered points and DoPoints steps) as magenta lines.</li>
+  <li>3D boxes as orange edges, projected with the current FoV. The app draws a box only if all its corners are in front of the camera.</li>
+  <li>Clicked points as white crosses.</li>
+  <li>The distance in meters next to each grounded point (see below).</li>
+</ul>
+<p>The app writes a distance label next to a point when it knows a distance:</p>
+<table>
+  <tr><th>Source of the distance</th><th>Label</th><th>Where</th></tr>
+  <tr><td>The depth that the model gave for that point (<code>points_3d</code>).</td><td><code>0.95 m</code></td><td>All views.</td></tr>
+  <tr><td>The center of a 3D box (z of <code>center</code>).</td><td><code>1.80 m</code></td><td>Image 1.</td></tr>
+  <tr><td>Else, the depth surface at that pixel. <code>~</code> shows that the value is an estimate.</td><td><code>~0.61 m</code></td><td>Image 1, after "Detect depth".</td></tr>
+  <tr><td>Else, none.</td><td>no label</td><td>—</td></tr>
+</table>
+<p>The distance is the depth along the camera axis, as the model gives it. It is not the straight-line distance from the camera to the point.
+The estimate can differ from the model's own depth. In the browser test, the spoon point had <code>~0.61 m</code> from the surface (6×6 samples), and the model gave 0.95 m for the spoon in "Depth of object".</p>
+<p>The 2D view and the sidebar preview use one canvas, so they always show the same overlays.</p>
+<figure>
+<img src="images/flat-box3d.jpg" width="600" style="max-width:100%;height:auto" alt="2D view of the coffee image with the orange edges of the 3D cup box projected onto the photo, the box center as a dot, and the label 1.80 m next to the dot.">
+<figcaption>Figure 3. 2D view after "3D bounding boxes" for <code>cup</code> on spark3. The 12 box edges are projected with the known FoV 38.9° × 26.5°. The label <code>1.80 m</code> is the distance of the box center.</figcaption>
+</figure>
+
+<h3 id="use-scene">6.4 Read the scene</h3>
+<table>
+  <tr><th>Color / object</th><th>Meaning</th></tr>
+  <tr><td>White cone, frustum and image plane</td><td>The model camera and its FoV.</td></tr>
+  <tr><td>Green small spheres</td><td>Depth samples.</td></tr>
+  <tr><td>Textured surface</td><td>Interpolated depth surface.</td></tr>
+  <tr><td>Yellow lines</td><td>Rays from the camera to each grounded point.</td></tr>
+  <tr><td>Colored spheres</td><td>Grounded points.</td></tr>
+  <tr><td>Cyan arrows</td><td>Surface normals.</td></tr>
+  <tr><td>Orange boxes</td><td>3D bounding boxes.</td></tr>
+  <tr><td>Magenta lines</td><td>Paths (ordered points and DoPoints steps).</td></tr>
+</table>
+<p>Toolbar buttons:</p>
+<ul>
+  <li><strong>Camera view</strong> puts the view at the model camera with its vertical FoV. The scene then lines up with the photo. Drag to orbit.</li>
+  <li><strong>Overview</strong> shows the camera and the frustum from outside.</li>
+  <li><strong>Wireframe</strong> shows the depth surface as a wireframe.</li>
+  <li><strong>Hide surface</strong> hides the depth surface and the depth samples.</li>
+</ul>
+
+<figure>
+<img src="images/box3d.jpg" width="600" style="max-width:100%;height:auto" alt="Overview of the 3D scene: camera at left, white frustum, textured depth surface of the cup and saucer, and an orange 3D box around the cup.">
+<figcaption>Figure 4. Overview after "3D bounding boxes" for <code>cup</code>, with the known FoV 38.9° passed to the model.</figcaption>
+</figure>
+
+<figure>
+<img src="images/camera-view.jpg" width="600" style="max-width:100%;height:auto" alt="Camera view with a magenta DoPoints path from the spoon handle to the cup, the labels ~0.89 m and ~0.64 m at the two steps, and two white crosses for clicked points.">
+<figcaption>Figure 5. Camera view after DoPoints "put the spoon in the cup". The magenta path links the two steps. The labels are distances estimated from the depth surface. The white crosses are clicked points.</figcaption>
+</figure>
+
+<h3 id="use-views">6.5 Use several views</h3>
+<p>Upload 2 to 5 images of one scene to find one point in each image. The model answers one line for each image: a point, or <code>not visible.</code></p>
+<ol>
+  <li>Click the file button.</li>
+  <li>Select 2 to 5 images together. The first file is image 1. The status shows <code>N images loaded.</code></li>
+  <li>Make sure the view list above the preview shows <code>Image 1 of N</code>.</li>
+  <li>Select the task "Multi-view point".</li>
+  <li>Click the point in the preview of image 1. A white cross shows the point.</li>
+  <li>Click "Run task". The answer box shows one <code>points</code> line for each image that has the point.</li>
+  <li>Select <code>Image 2 of N</code> in the view list. The 2D view opens and shows the point in image 2.</li>
+</ol>
+<p>Rules for more than one image:</p>
+<ul>
+  <li>Image 1 owns the 3D scene, the FoV and the depth samples. "Detect depth" uses only image 1.</li>
+  <li>The other images show in the 2D view only. If you click "3D scene", "Camera view" or "Overview", the app goes back to image 1.</li>
+  <li>Each click belongs to the image that the preview shows.</li>
+  <li>All tasks send all images. The model names them <code>Image 1</code> to <code>Image N</code>, so you can use these names in a question.</li>
+</ul>
+<figure>
+<img src="images/multiview-image2.jpg" width="600" style="max-width:100%;height:auto" alt="2D view of image 2 of the motorcycle stereo pair. A cyan dot marks the headlight, the point that was clicked in image 1.">
+<figcaption>Figure 6. "Multi-view point" on the stereo pair <code>sk_motorcycle_left.png</code> and <code>sk_motorcycle_right.png</code> (8B on spark3, 3.7 s). The click was on the headlight in image 1 at (0.725, 0.31). The model put the point in image 2 at (0.652, 0.3125): the same row, 54 px to the left.</figcaption>
+</figure>
+
+<h3 id="use-video">6.6 Use a video</h3>
+<ol>
+  <li>Set the frame limit in the number field below the file button (2 to 128, default 32).</li>
+  <li>Click the file button.</li>
+  <li>Select one video file that the browser can play (for example MP4 with H.264). The status shows <code>N video frames loaded.</code> The 2D view opens.</li>
+  <li>Select the task "Video: track".</li>
+  <li>Type the object.</li>
+  <li>Click "Run task". The answer box shows the frames that have a result.</li>
+  <li>Select a frame in the view list. The 2D view shows the track path and the point of that frame.</li>
+</ol>
+<p>Rules for a video:</p>
+<ul>
+  <li>The browser samples the frames, not the server. It takes one frame each 0.5 s (the rate of the model), at most the frame limit. The server gets JPEG frames and their times.</li>
+  <li>The view list shows the frames with their times. Each result goes to the frame nearest to its <code>time</code>.</li>
+  <li>A track (<code>video_tracks</code>) has one colored path for each <code>object_id</code>. The path shows on all frames. The dot shows only on its frame.</li>
+  <li>Points (<code>video_points</code>) show as dots on their frames.</li>
+  <li>A video has no 3D scene. "Detect depth" uses the first frame as an image.</li>
+  <li>A click on a frame sends the time of that frame with the point.</li>
+  <li>The model gives no masks for a video. You cannot send a video and images together.</li>
+</ul>
+<figure>
+<img src="images/video-frame.jpg" width="600" style="max-width:100%;height:auto" alt="2D view of frame 5 of the coffee clip. A red path runs across the cup, and a dot on the path marks the cup in this frame.">
+<figcaption>Figure 7. "Video: track" for <code>cup</code> on <code>coffee_pan.mp4</code> (8 frames, 8B on spark3, 4.2 s). Frame 5 of 8 (2.0 s). The path is the track over all 8 frames. The dot is the cup in this frame.</figcaption>
+</figure>
+
+<h3 id="use-api">6.7 Use the API</h3>
+<p>Send text fields with <code>--form-string</code>, so that curl does not read <code>@</code> or <code>&lt;</code> as file references.</p>
+<pre><code>curl -sf -F image=@test-images/sk_coffee.png \
+  --form-string "prompt=Point to the spoon." \
+  http://127.0.0.1:8000/api/generate</code></pre>
+<p>Answer (shortened, from <code>results/point.json</code>):</p>
+<pre><code>{"text": "&lt;points id=\"1\"&gt;spoon&lt;/points&gt;",
+ "multi_modal": [{"type": "points", "label": "spoon",
+   "coordinates": [{"mm_ix": 0, "x": 366.85, "y": 283.70,
+                    "x_norm": 0.6114, "y_norm": 0.7092}], ...}],
+ "model": "8B", "prompt": "Point to the spoon.", "image_size": [600, 400],
+ "seconds": 1.73, "new_tokens": 16}</code></pre>
+<p>Depth at given points:</p>
+<pre><code>curl -sf -F image=@test-images/sk_coffee.png \
+  --form-string "prompt=What is the depth of {points}?" \
+  --form-string 'points=[{"x_norm":0.5,"y_norm":0.5},{"x_norm":0.2,"y_norm":0.85}]' \
+  http://127.0.0.1:8000/api/generate</code></pre>
+<p>3D boxes with a known camera:</p>
+<pre><code>curl -sf -F image=@test-images/sk_coffee.png \
+  --form-string "prompt=Find the 3D boxes for cup." \
+  --form-string hfov=38.93 --form-string vfov=26.48 \
+  http://127.0.0.1:8000/api/generate</code></pre>
+<p>The 4B model:</p>
+<pre><code>curl -sf -F image=@test-images/sk_coffee.png \
+  --form-string model=4B \
+  --form-string "prompt=Point to the spoon." \
+  http://127.0.0.1:8000/api/generate</code></pre>
+<p>One point across two images. <code>mm_ix</code> 0 is the first image:</p>
+<pre><code>curl -sf -F image=@test-images/sk_motorcycle_left.png \
+  -F image=@test-images/sk_motorcycle_right.png \
+  --form-string "prompt=Track this point from Image 1 through all 2 images: {points}" \
+  --form-string 'points=[{"x_norm":0.725,"y_norm":0.31,"mm_ix":0}]' \
+  http://127.0.0.1:8000/api/generate</code></pre>
+<p>Answer (shortened, from <code>results/multiview.json</code>):</p>
+<pre><code>{"text": "Image 1: &lt;points id=\"1\"&gt;&lt;/points&gt;\nImage 2: &lt;points id=\"2\"&gt;&lt;/points&gt;",
+ "multi_modal": [
+  {"type": "points", "coordinates": [{"mm_ix": 0, "x_norm": 0.725, "y_norm": 0.3125, ...}], ...},
+  {"type": "points", "coordinates": [{"mm_ix": 1, "x_norm": 0.6519, "y_norm": 0.3125, ...}], ...}],
+ "model": "8B", "image_size": [741, 500], "seconds": 3.71, "new_tokens": 29}</code></pre>
+<p>A video as frames. Send one time for each frame:</p>
+<pre><code>curl -sf -F image=@frame0.jpg -F image=@frame1.jpg \
+  --form-string 'times=[0, 0.5]' \
+  --form-string "prompt=Track the motorcycle." \
+  http://127.0.0.1:8000/api/generate</code></pre>
+
+<h3 id="use-tests">6.8 Run the tests</h3>
+<p>There is no build, lint or unit-test step. Each test needs the real model and a running server.</p>
+<ol>
+  <li>Start the server in a separate terminal: <code>./server.py</code>.</li>
+  <li>Run the API smoke test: <code>./smoke.sh</code>. It runs 11 cases on <code>test-images/sk_coffee.png</code>, 6 bad requests, a multi-view case and a video case. It saves <code>results/*.json</code>.</li>
+  <li>Make sure the last line is <code>depth grid points: 64 | dopoints ok | multi-view x 0.652 | video points: 2</code>.</li>
+  <li>Run the browser test: <code>tests/e2e.py</code>. It drives the app in headless Chrome and saves <code>results/shots/*.png</code>.</li>
+  <li>Make sure the last line starts with <code>OK, screenshots in</code>.</li>
+  <li>Do the two tests again for the 4B model: <code>MODEL=4B ./smoke.sh</code>, then <code>tests/e2e.py --model 4B</code>. They save to <code>results/4B/</code>.</li>
+  <li>Stop the server.</li>
+</ol>
+<p><code>smoke.sh</code> writes each answer to a temporary file first. It replaces the saved result only when the request succeeds and the answer is valid JSON from the expected model. If a case fails, the previous result stays.</p>
+<p><code>smoke.sh</code> sends its requests to the URL in the environment variable <code>URL</code> (default <code>http://127.0.0.1:8000/api/generate</code>). The environment variable <code>MODEL</code> selects the model key (default <code>8B</code>).</p>
+<p><code>smoke.sh</code> checks these conditions:</p>
+<ul>
+  <li>Each answer names the model that was requested.</li>
+  <li>The depth grid gives at least 48 of 64 points. The DoPoints answer has a <code>dopoints</code> element.</li>
+  <li>The server gives HTTP 400 for an unknown model key, a point with an <code>mm_ix</code> that has no image, two times for one frame, <code>times</code> that is not JSON, and 6 images.</li>
+  <li>The server gives HTTP 413 for a PNG header that claims 6000×6000 px (36 MP). It refuses the file from its header, before it decodes pixels.</li>
+  <li>If the server is not running, the test stops at the first case and the saved results do not change.</li>
+  <li>Multi-view: on the stereo pair, the point in image 2 is on the same row as the point in image 1 (difference in <code>y_norm</code> below 0.03) and is not farther right. The pair is rectified, so this must be true for a correct match.</li>
+  <li>Video: the pair, sent as two frames at 0 s and 0.5 s, gives <code>video_tracks</code> or <code>video_points</code> at these times.</li>
+</ul>
+<p><code>tests/e2e.py</code> checks these conditions:</p>
+<ul>
+  <li>A point found before "Detect depth" moves onto the depth surface after it (error below 1e-6 m).</li>
+  <li>The 3D box center reprojects onto the model's <code>center_2d_norm</code> (error below 0.02 in each axis).</li>
+  <li>The 2D view opens and shows the 12 projected box edges.</li>
+  <li>Object depth, segmentation, and DoPoints answers reach the answer text in the expected form.</li>
+  <li>Segmentation gives at least one decoded mask image.</li>
+  <li>A depth answer with no samples gives an error and keeps the previous depth samples (the test replaces the server answer for this step).</li>
+  <li>Normals at 2 clicked points make exactly 2 arrows.</li>
+  <li>The answer of each task names the selected model.</li>
+  <li>Distance labels: no label before "Detect depth", a <code>~</code> label from the depth surface after it, and a label without <code>~</code> for the box center and for "Depth of object".</li>
+  <li>An upload of 6 images is refused.</li>
+  <li>Multi-view: a click in image 1 of the stereo pair gives a point overlay on image 1 and on image 2. Image 2 opens the 2D view. "3D scene" goes back to image 1.</li>
+  <li>Video: the app samples <code>coffee_pan.mp4</code> (4 s) as 8 frames from 0 s to 3.5 s. "Video: track" gives points on 4 frames or more, and nothing in the 3D scene. A click on a frame has the time of that frame. "Video: describe" gives text.</li>
+  <li>The browser console shows no errors. Expected messages for the user go to the status line, not to the console, so the test needs no exceptions.</li>
+</ul>
+
+<h2 id="results">7. Results</h2>
+<h3 id="res-smoke">7.1 Smoke test timings</h3>
+<p>Recorded by <code>smoke.sh</code> with the default <code>--max-crops 8</code>, bf16 on both nodes. The first 11 cases use <code>sk_coffee.png</code> (600×400 px). The last two cases use the stereo pair <code>sk_motorcycle_left.png</code> and <code>sk_motorcycle_right.png</code> (741×500 px each).</p>
+<ul>
+  <li>spark3 (GB10, CUDA): 2026-12-07, through the SSH tunnel. Sources: <code>results/*.json</code> (8B) and <code>results/4B/*.json</code> (4B).</li>
+  <li>M4 Max (MPS): 2026-12-06, 8B only, before the multi-view and video cases were added. Source: <code>results/m4max/*.json</code>.</li>
+</ul>
+<table>
+  <tr><th>Case</th><th>spark3 8B time (s)</th><th>spark3 4B time (s)</th><th>M4 Max 8B time (s)</th><th>New tokens (spark3 8B / 4B if different)</th><th>Element types</th></tr>
+  <tr><td>caption</td><td class="n">15.06</td><td class="n">7.90</td><td class="n">14.19</td><td class="n">156 / 131</td><td>text only</td></tr>
+  <tr><td>point</td><td class="n">1.73</td><td class="n">1.15</td><td class="n">2.72</td><td class="n">16</td><td>points</td></tr>
+  <tr><td>count</td><td class="n">2.62</td><td class="n">1.73</td><td class="n">3.38</td><td class="n">26</td><td>points</td></tr>
+  <tr><td>segment</td><td class="n">1.46</td><td class="n">0.99</td><td class="n">2.43</td><td class="n">13</td><td>segmentation</td></tr>
+  <tr><td>depthobj</td><td class="n">2.72</td><td class="n">1.79</td><td class="n">3.53</td><td class="n">27</td><td>points_3d</td></tr>
+  <tr><td>normal</td><td class="n">3.46</td><td class="n">2.24</td><td class="n">4.24</td><td class="n">35</td><td>points_normal</td></tr>
+  <tr><td>fov</td><td class="n">2.10</td><td class="n">1.39</td><td class="n">3.05</td><td class="n">20</td><td>camera_intrinsics</td></tr>
+  <tr><td>box3d</td><td class="n">8.50</td><td class="n">5.44</td><td class="n">8.50</td><td class="n">91</td><td>bounding_boxes_3d, camera_intrinsics</td></tr>
+  <tr><td>afford</td><td class="n">2.27</td><td class="n">1.50</td><td class="n">3.22</td><td class="n">22</td><td>points</td></tr>
+  <tr><td>dopoints</td><td class="n">8.22</td><td class="n">4.92</td><td class="n">8.57</td><td class="n">88 / 82</td><td>dopoints ×2</td></tr>
+  <tr><td>depthgrid (8×8 = 64 points)</td><td class="n">70.50</td><td class="n">44.95</td><td class="n">71.27</td><td class="n">768</td><td>points_3d</td></tr>
+  <tr><td>multiview (2 images)</td><td class="n">3.71</td><td class="n">2.53</td><td>—</td><td class="n">29</td><td>points ×2</td></tr>
+  <tr><td>video (2 frames)</td><td class="n">1.92</td><td class="n">1.23</td><td>—</td><td class="n">20</td><td>video_tracks</td></tr>
+</table>
+<p>On spark3, the 4B model takes about 0.6 to 0.7 of the 8B time for the same number of tokens. The depth grid took 44.95 s with 4B and 70.50 s with 8B (12 tokens per point).</p>
+<p>The M4 Max caption has 160 tokens. Nine of the 11 single-image 8B answers are identical on the two nodes. The caption and the box answer differ slightly (bf16 numerics differ between CUDA and MPS). See <a href="#res-fov">7.2</a> for the box. The 4B model, the multi-view case and the video case were not run on the M4 Max.</p>
+<p>Start and load times on spark3:</p>
+<table>
+  <tr><th>Event</th><th>Time (s)</th></tr>
+  <tr><td>First start with 8B, including the 33 GB weight download</td><td class="n">281</td></tr>
+  <tr><td>First start with <code>--model 4B</code>, including the 19 GB weight download</td><td class="n">153</td></tr>
+  <tr><td>Start with 8B, weights in the cache</td><td class="n">3</td></tr>
+  <tr><td>Load of 4B on its first request, on a running 8B server (weights in the Hugging Face cache, first read from disk)</td><td class="n">23</td></tr>
+  <tr><td>The same load after a server restart (weights still in the file cache of the operating system)</td><td class="n">2</td></tr>
+</table>
+<p>Browser test on spark3 (<code>tests/e2e.py</code>, through the tunnel). The step times changed by less than 0.3 s between runs:</p>
+<table>
+  <tr><th>Step</th><th>8B time (s)</th><th>4B time (s)</th></tr>
+  <tr><td>"Detect depth", 6×6 grid, including the FoV request</td><td class="n">41.7</td><td class="n">26.5</td></tr>
+  <tr><td>"Multi-view point", stereo pair</td><td class="n">3.70</td><td class="n">2.53</td></tr>
+  <tr><td>"Video: track" for <code>cup</code>, 8 frames, 43 tokens</td><td class="n">4.23</td><td class="n">2.79</td></tr>
+  <tr><td>"Video: describe", 8 frames, 214 tokens (8B), 199 tokens (4B)</td><td class="n">19.71</td><td class="n">11.84</td></tr>
+  <tr><td>Full test run (wall time)</td><td class="n">114</td><td class="n">80</td></tr>
+</table>
+
+<h3 id="res-fov">7.2 FoV changes the box depth</h3>
+<p>The model gives different FoVs for one image, depending on the task. On <code>sk_coffee.png</code>:</p>
+<table>
+  <tr><th>Source</th><th>hfov (°)</th><th>vfov (°)</th><th>Cup box center z (m)</th><th>Cup box size (m)</th></tr>
+  <tr><td>FoV prompt (<code>results/fov.json</code>)</td><td class="n">38.93</td><td class="n">26.48</td><td>—</td><td>—</td></tr>
+  <tr><td>Box prompt, no FoV given, M4 Max (<code>results/m4max/box3d.json</code>, model's own camera)</td><td class="n">55.18</td><td class="n">37.75</td><td class="n">1.11</td><td>0.48 × 0.30 × 0.50</td></tr>
+  <tr><td>Box prompt, no FoV given, spark3 (<code>results/box3d.json</code>, model's own camera)</td><td class="n">55.38</td><td class="n">37.75</td><td class="n">1.06</td><td>0.45 × 0.30 × 0.46</td></tr>
+  <tr><td>Box prompt, FoV 38.93° given (browser test on both nodes, Figures 3 and 4)</td><td class="n">38.93</td><td class="n">26.48</td><td class="n">1.80</td><td>0.55 × 0.35 × 0.56</td></tr>
+</table>
+<p>The depth samples put the cup at about 1 m. Thus, with the FoV from the FoV prompt, the box sits farther away than the depth surface.
+"Camera view" lines up with the photo. This proves only that the projection math is consistent. It does not prove that the FoV is correct.</p>
+
+<h3 id="res-models">7.3 The 4B and 8B answers differ</h3>
+<p>The two models gave different numbers for <code>sk_coffee.png</code> on spark3. This project did not measure which model is nearer to the truth.</p>
+<table>
+  <tr><th>Quantity</th><th>8B</th><th>4B</th><th>Source</th></tr>
+  <tr><td>FoV prompt, hfov × vfov (°)</td><td>38.93 × 26.48</td><td>44.97 × 30.67</td><td><code>fov.json</code></td></tr>
+  <tr><td>Depth of the spoon (m)</td><td class="n">0.95</td><td class="n">0.45</td><td><code>depthobj.json</code></td></tr>
+  <tr><td>Depth range of the 6×6 grid (m)</td><td>0.51–1.33</td><td>0.41–1.67</td><td>browser test</td></tr>
+  <tr><td>Cup box center z, model's own camera (m)</td><td class="n">1.06</td><td class="n">1.09</td><td><code>box3d.json</code></td></tr>
+  <tr><td>Cup box center z, FoV from the FoV prompt given (m)</td><td class="n">1.80</td><td class="n">1.32</td><td>browser test</td></tr>
+  <tr><td>Multi-view point in image 2 (x_norm, y_norm)</td><td>0.6519, 0.3125</td><td>0.6519, 0.3125</td><td><code>multiview.json</code></td></tr>
+</table>
+
+<h2 id="troubleshooting">8. Troubleshooting</h2>
+<table>
+  <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
+  <tr><td>Every answer is <code>&lt; 9 9 9 ...</code></td><td>Wrong transformers version (for example 5.26).</td><td>Delete the cached uv environment. Run <code>./server.py</code> again. Do not change the pins.</td></tr>
+  <tr><td>Import error after a package update</td><td>A newer transitive package (for example <code>kernels</code>) is not compatible with transformers 5.5.3.</td><td>Delete the cached uv environment. Keep <code>exclude-newer</code>.</td></tr>
+  <tr><td>HTTP 400 <code>not an image: …</code></td><td>Pillow cannot open the upload, or the file is truncated.</td><td>Send a complete PNG or JPEG file.</td></tr>
+  <tr><td>HTTP 400 <code>send 1..5 images, or 1..128 frames with `times`</code></td><td>Too many files in one request.</td><td>Send at most 5 images, or at most 128 video frames.</td></tr>
+  <tr><td>HTTP 413 <code>files must be at most 32 MB each, 256 MB in all</code></td><td>An upload file or the whole request is too large.</td><td>Make the files smaller, or send fewer.</td></tr>
+  <tr><td>HTTP 413 <code>images must be at most 25 MP each, 64 MP in all</code></td><td>An image or the sum of all images has too many pixels.</td><td>Make the images smaller. In the app, set fewer video frames.</td></tr>
+  <tr><td>HTTP 400 <code>model must be one of ['8B', '4B']</code></td><td>The <code>model</code> field is not a known key.</td><td>Send <code>8B</code> or <code>4B</code>.</td></tr>
+  <tr><td>HTTP 400 <code>a video needs 1..128 frames of one size and one finite time per frame</code></td><td>The number of times is not the number of frames, the frames have different sizes, or there are more than 128 frames.</td><td>Send one time for each frame. Make all frames the same size.</td></tr>
+  <tr><td>HTTP 400 <code>bad times: …</code></td><td><code>times</code> is not a JSON list of numbers.</td><td>Correct the JSON.</td></tr>
+  <tr><td>HTTP 400 <code>bad points: a point refers to image 1, but there are 1</code></td><td>A point has an <code>mm_ix</code> with no image.</td><td>Count <code>mm_ix</code> from 0. Send that image.</td></tr>
+  <tr><td>The first request to a model takes much longer</td><td>The server loads that model on its first use. Without the weights in the cache, it downloads them first.</td><td>Wait. Examine the server log for <code>loaded in &lt;N&gt;s</code>. To download before use, see <a href="#install-spark3">4.1</a>.</td></tr>
+  <tr><td>Status <code>Choose at most 5 images.</code></td><td>More than 5 images were selected.</td><td>Select 1 to 5 images.</td></tr>
+  <tr><td>Status <code>Upload 2 to 5 images first.</code></td><td>"Multi-view point" needs 2 images or more, and not a video.</td><td>Upload 2 to 5 images together.</td></tr>
+  <tr><td>Status <code>The browser cannot play this video.</code></td><td>The browser has no decoder for the video file.</td><td>Convert the video to MP4 with H.264.</td></tr>
+  <tr><td>No result shows after a video or multi-view task</td><td>The result is on a different frame or image.</td><td>Read the frame or image numbers in the answer box. Select one in the view list.</td></tr>
+  <tr><td>A point has no distance label</td><td>The model gave no depth for it, and the depth surface does not exist or the point is not on image 1.</td><td>Run "Detect depth", or use "Depth of object".</td></tr>
+  <tr><td>HTTP 400 <code>max_new_tokens must be 1..8192</code></td><td>Token limit is out of range.</td><td>Set a value from 1 to 8192.</td></tr>
+  <tr><td>HTTP 400 <code>hfov and vfov must be 0..180 degrees (0 = unknown)</code></td><td>An FoV value is negative, or 180 or more.</td><td>Send a value from 0 to less than 180.</td></tr>
+  <tr><td>Answer box after "Detect depth" starts with <code>Assumed FoV</code></td><td>The model answer had no readable camera. The app uses hfov 60°.</td><td>Run the "Camera field of view" task. Examine Raw JSON.</td></tr>
+  <tr><td>HTTP 400 <code>bad points: …</code></td><td><code>points</code> is not a JSON list of objects with <code>x_norm</code> and <code>y_norm</code>.</td><td>Correct the JSON. Send it with <code>--form-string</code>.</td></tr>
+  <tr><td>Status <code>Upload an image first.</code></td><td>No image is loaded.</td><td>Upload an image.</td></tr>
+  <tr><td>Status <code>Click the image to add points first.</code></td><td>The prompt has <code>{points}</code> but there are no clicks.</td><td>Click the preview image.</td></tr>
+  <tr><td>Status <code>FoV not parsed; keeping assumed 60°.</code></td><td>The FoV answer had no camera element.</td><td>Run the "Camera field of view" task. Examine Raw JSON.</td></tr>
+  <tr><td>Status <code>No depth samples returned. See Raw JSON. The previous depth is kept.</code></td><td>The depth answer had no positive depths. The app keeps the previous depth samples and surface.</td><td>Examine Raw JSON. Try a different grid size.</td></tr>
+  <tr><td>Blank 3D view, no scene</td><td>Three.js did not load from the CDN.</td><td>Make sure the browser can reach <code>cdn.jsdelivr.net</code>.</td></tr>
+  <tr><td>3D box is much farther than the depth surface</td><td>The FoV that the box uses differs from the model's own estimate (see <a href="#res-fov">7.2</a>).</td><td>This is model behavior. Compare with "Depth of object".</td></tr>
+  <tr><td>Server log on spark3 ends with <code>PermissionError: [Errno 13] Permission denied: '…/huggingface/modules/transformers_modules/allenai'</code></td><td>The default modules cache belongs to root.</td><td>Set <code>HF_MODULES_CACHE</code> to a folder that you own (see <a href="#install-spark3">4.1</a>).</td></tr>
+  <tr><td>A new button or task is missing in the app on spark3</td><td>spark3 serves its old copy of <code>static/</code>.</td><td>Copy the project to spark3 again (see <a href="#install-spark3">4.1</a>). Reload the page.</td></tr>
+  <tr><td>Browser shows "connection refused" at <code>127.0.0.1:8000</code></td><td>The SSH tunnel is not running, or the server is not loaded.</td><td>Start the tunnel. Examine <code>logs/server.log</code> on spark3.</td></tr>
+  <tr><td>Requests wait a long time</td><td>The global lock lets one generation run at a time.</td><td>Wait for the current request. A depth grid takes about 1.1 s (8B) or 0.7 s (4B) per point on spark3.</td></tr>
+</table>
+
+<h2 id="limitations">9. Limitations</h2>
+<ul>
+  <li>Multi-turn chat is not built. Each request is one question.</li>
+  <li>Only image 1 has a 3D scene. Results on images 2 to 5 and on video frames are 2D overlays only. A known FoV applies to image 1 only.</li>
+  <li>For a video, the model gives no masks. A request cannot have a video and images together.</li>
+  <li>The app sends at most 5 images, as in the multi-image example from Ai2. More images were not tested.</li>
+  <li>The browser must be able to play the video file. The server does not decode video files.</li>
+  <li>Video was tested with 2 and 8 frames only. Longer videos (up to the 128-frame limit) were not tested.</li>
+  <li>The 4B model, multi-view and video were tested on spark3 (CUDA) only, not on MPS.</li>
+  <li>A distance label is a depth along the camera axis. A label with <code>~</code> is an interpolation between depth samples, not a model answer for that point.</li>
+  <li>Trajectory is unverified. The model card gives no trajectory prompt. Six phrasings returned single points, not an ordered trace.</li>
+  <li>The app shows the DoPoints motion codes raw. The technical report (page 51) gives their meaning: a flag, then a unit motion (dx, dy, dz). The app does not draw the motion.</li>
+  <li>The depth surface comes from at most 12×12 = 144 depth samples. It does not show fine detail.</li>
+  <li>The 3D box axes assume that <code>size[i]</code> runs along rotation column <code>i</code> (Omni3D convention). This is marked as a shortcut in <code>app.js</code>.</li>
+  <li>The DoPoints decoding assumes that a DoPoints answer has no plain <code>&lt;points&gt;</code> tags. This is marked as a shortcut in <code>server.py</code>.</li>
+  <li>The server has no authentication. Keep the default host <code>127.0.0.1</code>.</li>
+</ul>
+
+<h2 id="reference">10. Reference</h2>
+<h3 id="ref-files">10.1 Files</h3>
+<table>
+  <tr><th>Path</th><th>Content</th></tr>
+  <tr><td><code>server.py</code></td><td>uv script. Loads the model, serves <code>static/</code> and <code>POST /api/generate</code>.</td></tr>
+  <tr><td><code>static/index.html</code></td><td>App layout, styles, Three.js import map.</td></tr>
+  <tr><td><code>static/app.js</code></td><td>App logic: task presets, upload and video sampling, server calls, depth, scene, views.</td></tr>
+  <tr><td><code>smoke.sh</code></td><td>API smoke test: 11 single-image cases, 6 bad requests, a multi-view case and a video case.</td></tr>
+  <tr><td><code>tests/e2e.py</code></td><td>Browser test (Playwright, Chrome).</td></tr>
+  <tr><td><code>results/*.json</code></td><td>8B answers saved by <code>smoke.sh</code> (last run: spark3).</td></tr>
+  <tr><td><code>results/4B/</code></td><td>4B answers (<code>MODEL=4B ./smoke.sh</code>) and 4B screenshots (<code>tests/e2e.py --model 4B</code>).</td></tr>
+  <tr><td><code>results/m4max/</code></td><td>Answers and screenshots of the M4 Max run on 2026-12-06.</td></tr>
+  <tr><td><code>results/shots/*.png</code></td><td>Screenshots saved by <code>tests/e2e.py</code>.</td></tr>
+  <tr><td><code>logs/server.log</code> (spark3)</td><td>Server log of the tmux session.</td></tr>
+  <tr><td><code>.hf_modules/</code> (spark3)</td><td>Model code cache, set by <code>HF_MODULES_CACHE</code>.</td></tr>
+  <tr><td><code>test-images/</code></td><td>scikit-image and COCO test images, and the test clip <code>coffee_pan.mp4</code>. Sources and licenses: <code>test-images/SOURCES.md</code>.</td></tr>
+  <tr><td><code>tasks/lessons.md</code></td><td>Past mistakes.</td></tr>
+  <tr><td><code>tasks/todo.md</code></td><td>Plan and status of each change.</td></tr>
+  <tr><td><code>.gitignore</code></td><td>The folder is a git repository (no commits yet). Git ignores <code>logs/</code>, <code>.hf_modules/</code>, the screenshots in <code>results/shots/</code> and <code>results/*/shots/</code>, and local files.</td></tr>
+</table>
+
+<h3 id="ref-answer">10.2 Answer fields</h3>
+<table>
+  <tr><th>Field</th><th>Content</th></tr>
+  <tr><td><code>text</code></td><td>Model text with grounding tags, for example <code>&lt;points id="1"&gt;spoon&lt;/points&gt;</code>.</td></tr>
+  <tr><td><code>multi_modal</code></td><td>List of elements. Each has <code>type</code>, <code>label</code>, <code>coordinates</code>.</td></tr>
+  <tr><td><code>model</code></td><td>The key of the model that gave the answer: <code>8B</code> or <code>4B</code>.</td></tr>
+  <tr><td><code>prompt</code></td><td>The prompt after the point tag is inserted.</td></tr>
+  <tr><td><code>image_size</code></td><td><code>[width, height]</code> of the first image or frame, in pixels.</td></tr>
+  <tr><td><code>seconds</code></td><td>Generation and decoding time, in seconds.</td></tr>
+  <tr><td><code>new_tokens</code></td><td>Number of generated tokens.</td></tr>
+</table>
+
+<h3 id="ref-elements">10.3 Element types</h3>
+<p>Each coordinate has <code>mm_ix</code>: the index of its image, from 0. For a video, <code>mm_ix</code> is 0 and <code>time</code> names the frame.</p>
+<table>
+  <tr><th>Type</th><th>Coordinate fields</th></tr>
+  <tr><td><code>points</code></td><td><code>mm_ix</code>, <code>x</code>, <code>y</code> (pixels of that image), <code>x_norm</code>, <code>y_norm</code>. Element has <code>ordered</code>.</td></tr>
+  <tr><td><code>video_points</code></td><td><code>time</code> (seconds, the time of a frame that was sent), <code>x</code>, <code>y</code>, <code>x_norm</code>, <code>y_norm</code>.</td></tr>
+  <tr><td><code>video_tracks</code></td><td>As <code>video_points</code>, plus <code>object_id</code> (from 0). One coordinate for each object and frame.</td></tr>
+  <tr><td><code>points_3d</code></td><td>As <code>points</code>, plus <code>depth</code> (meters).</td></tr>
+  <tr><td><code>points_normal</code></td><td>As <code>points</code>, plus <code>nx</code>, <code>ny</code>, <code>nz</code> (model camera frame).</td></tr>
+  <tr><td><code>segmentation</code></td><td><code>masks</code> (RLE with <code>size</code> [h, w] and <code>counts</code>), plus <code>mask_png</code> added by the server. With more than one image, <code>mm_ids</code> gives the image index of each mask. Not available for a video.</td></tr>
+  <tr><td><code>bounding_boxes_3d</code></td><td><code>center</code> (meters, camera frame), <code>size</code> (meters), <code>rotation</code> (3×3), <code>center_2d_norm</code>.</td></tr>
+  <tr><td><code>camera_intrinsics</code></td><td><code>hfov</code>, <code>vfov</code> (degrees).</td></tr>
+  <tr><td><code>dopoints</code></td><td>As <code>points</code>, one element per step, plus <code>motion_codes</code>: the raw numbers after the point, as strings. The first is the point number. The technical report (page 51) gives the others as a flag and a unit motion (dx, dy, dz). In the tests, each step had <code>["1", "0"]</code>.</td></tr>
+</table>
+
+<h3 id="ref-test-api">10.4 Test hook</h3>
+<p>The app sets <code>window.app = { scene, results, state, depthAt }</code>. <code>tests/e2e.py</code> reads these names, and these fields of <code>state</code>: <code>doc</code>, <code>masks</code>, <code>overlays</code> (with <code>kind</code>, <code>view</code>, <code>label</code>), <code>imgs</code>, <code>times</code>, <code>view</code>, <code>clicks</code>, <code>hfov</code>, <code>vfov</code>. If you rename them, update the test.</p>
+
+<h3 id="ref-credits">10.5 Image source</h3>
+<p>All screenshots use images from the <a href="https://github.com/scikit-image/scikit-image/tree/v0.19.3/skimage/data">scikit-image sample data</a> (v0.19.3): <code>sk_coffee.png</code>, and the stereo pair <code>sk_motorcycle_left.png</code> and <code>sk_motorcycle_right.png</code> (Figure 6). The clip <code>coffee_pan.mp4</code> (Figure 7) is a pan over <code>sk_coffee.png</code>, made with ffmpeg. The command is in <code>test-images/SOURCES.md</code>.</p>
+
+</body>
+</html>
