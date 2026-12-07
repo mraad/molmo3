@@ -166,6 +166,7 @@ The five playback IDs were checked on 2026-12-07: each one is in the post, and e
   <li>One global lock lets only one model load or one generation run at a time.</li>
   <li>The server checks the size limits (see <a href="#cfg-api">5.2</a>) from the file sizes and the image headers. Then it decodes the pixels inside the lock. Thus only one request at a time holds decoded images: one copy of each image, or two copies of the frames while a video is stacked.</li>
   <li>Decoding is greedy (<code>do_sample=False</code>).</li>
+  <li>If the request has <code>chunk</code> and more points than <code>chunk</code>, the server splits the points into equal chunks (at most 32). It makes one conversation for each chunk, with the same prompt and images, and generates all of them in one batched <code>generate</code> call (the processor pads them on the left). Then it merges the answers: the texts, one line each, and all elements. The answer field <code>chunks</code> gives the number of conversations.</li>
   <li>For each segmentation element, the server adds <code>mask_png</code>: one grayscale PNG data URL per mask.</li>
   <li>The processor does not decode <code>&lt;dopoints&gt;</code> tags. The server renames them to <code>&lt;points&gt;</code>, decodes them, and labels the elements <code>dopoints</code>. It also adds the raw <code>motion_codes</code> (see <a href="#ref-elements">10.3</a>).</li>
 </ul>
@@ -199,12 +200,13 @@ z = −d</code></pre>
   <li>Else, the depth surface at that pixel.</li>
   <li>Else, the far plane (the largest depth sample, or 3 m if there are no samples).</li>
 </ol>
-<p>The model gives no dense depth map. "Detect depth" asks for the FoV, then for the depth at an N×N grid of points.
+<p>The model gives no dense depth map. "Detect depth" asks for the FoV, then for the depth at an N×N grid of points. It sends the grid with <code>chunk=36</code> (<code>DEPTH_CHUNK</code>), so the server asks for at most 36 points in one conversation and runs the chunks as one batch.
+One conversation with 144 points returned no depth at all on a 10 MP photo; 100 points worked; 36 points per chunk worked.
 The app interpolates the depth samples with inverse distance weighting (weight 1/r⁴) to make a surface.
 The model returns points sorted by position, not in input order. The app uses the returned coordinates as they are.</p>
 <p>Once an FoV is known, the app keeps it for the whole image. The model gives different FoVs for different tasks.
 The app appends the known FoV to the 3D box prompt, for example <code>Find the 3D boxes for cup, vfov=26.48 and hfov=38.93.</code></p>
-<p>Depth progress: while the depth grid request runs, <code>showProgress</code> reads <code>GET /api/progress</code> each 0.5 s. One depth point takes 12 tokens (64 points gave 768 tokens with 8B and with 4B). Thus the bar shows tokens / 12 points of N². The app uses a count only if its <code>max_new_tokens</code> is the one of its own grid request (64 + 24·N²). During the FoV request, the bar moves without a value.</p>
+<p>Depth progress: while the depth grid request runs, <code>showProgress</code> reads <code>GET /api/progress</code> each 0.5 s. The server counts generation steps; all chunks of a batch move together. One depth point takes 12 tokens (64 points gave 768 tokens with 8B and with 4B). Thus the fraction done is steps / (12 × points in the largest chunk). The app uses a count only if its <code>max_new_tokens</code> is the one of its own grid request (64 + 24 × points in the largest chunk). During the FoV request, the bar moves without a value.</p>
 <p>Rendering is on demand. No frame loop runs. The <code>#preview</code> canvas is also the texture of the image plane and the depth surface. The app sends the texture to the GPU only while the 3D scene shows. While the 2D view shows, it copies the preview canvas into the 2D view.</p>
 <p>One rule, <code>in3d</code>, decides which view has a 3D scene: image 1 of an image upload. The distance labels and the 3D placement use this rule.</p>
 <p>Error messages for the user (for example a refused upload, or an HTTP 4xx answer) show in the status line in red. The app writes only unexpected errors to the browser console.</p>
@@ -304,7 +306,8 @@ URL=http://127.0.0.1:8001/api/generate MODEL=4B OUT=results/gc6/4B ./smoke.sh</c
   <tr><td><code>points</code></td><td>JSON string</td><td><code>""</code></td><td>List of <code>{"x_norm": .., "y_norm": ..}</code>. Optional <code>mm_ix</code>: the image index, from 0 (default 0). Optional <code>time</code>: the video time in seconds (default 0). The server uses the frame nearest to that time.</td></tr>
   <tr><td><code>times</code></td><td>JSON string</td><td><code>""</code></td><td>List of seconds, one for each <code>image</code>. When it is present, the images are the frames of one video. All frames must have the same size. Limit: 128 frames.</td></tr>
   <tr><td><code>hfov</code>, <code>vfov</code></td><td>float, degrees</td><td><code>0</code></td><td>Known camera FoV of the first image, or of the video. Range 0 to less than 180. 0 means unknown. Both must be above 0 to take effect.</td></tr>
-  <tr><td><code>max_new_tokens</code></td><td>int</td><td><code>512</code></td><td>Generation limit. Range 1 to 8192.</td></tr>
+  <tr><td><code>max_new_tokens</code></td><td>int</td><td><code>512</code></td><td>Generation limit for each conversation. Range 1 to 8192.</td></tr>
+  <tr><td><code>chunk</code></td><td>int</td><td><code>0</code></td><td>0: one conversation. Above 0: if there are more points, split them into equal chunks of at most this size, and run one conversation for each chunk as one batch. At most 32 chunks. The answer has <code>chunks</code>.</td></tr>
 </table>
 <p>Size limits for one request. The server checks them from the file sizes and the image headers, before it decodes any pixels:</p>
 <table>
@@ -325,12 +328,13 @@ URL=http://127.0.0.1:8001/api/generate MODEL=4B OUT=results/gc6/4B ./smoke.sh</c
   <tr><td>Video frame limit</td><td>2 to 128, default 32</td><td>number field below the file button (<code>min</code>, <code>max</code> and <code>value</code> in <code>index.html</code>)</td></tr>
   <tr><td>Video frame width</td><td>video width, max 640 px (the model resizes each frame to 378 × 378 px)</td><td><code>sampleVideo</code></td></tr>
   <tr><td>Assumed FoV before one is known</td><td>hfov 60°, vfov from the aspect ratio of image 1</td><td><code>$('file').onchange</code></td></tr>
-  <tr><td>Depth grid N</td><td>2 to 12, default 8</td><td>"Depth grid" input (<code>min</code>, <code>max</code> and <code>value</code> in <code>index.html</code>)</td></tr>
+  <tr><td>Depth grid N</td><td>2 to 32, default 8</td><td>"Depth grid" input (<code>min</code>, <code>max</code> and <code>value</code> in <code>index.html</code>)</td></tr>
   <tr><td>Token limit, caption, DoPoints and "Video: describe"</td><td>1024</td><td><code>runTask</code></td></tr>
   <tr><td>Token limit, "Video: track"</td><td>2048</td><td><code>runTask</code></td></tr>
   <tr><td>Token limit, other tasks</td><td>512</td><td><code>runTask</code></td></tr>
   <tr><td>Token limit, FoV request in "Detect depth"</td><td>64</td><td><code>detectDepth</code></td></tr>
-  <tr><td>Token limit, depth grid</td><td>64 + 24·N²</td><td><code>detectDepth</code></td></tr>
+  <tr><td>Depth points per chunk</td><td>36 at most (12×12: 4 chunks of 36; 16×16: 8 chunks of 32; 32×32: 29 chunks of 35 or 36)</td><td><code>DEPTH_CHUNK</code></td></tr>
+  <tr><td>Token limit, depth grid</td><td>64 + 24 × points in the largest chunk</td><td><code>detectDepth</code></td></tr>
   <tr><td>Preview canvas width</td><td>width of the selected view, max 2048 px</td><td><code>setView</code></td></tr>
   <tr><td>Mask resolution in the app</td><td>the size of the preview canvas</td><td><code>maskCanvas</code></td></tr>
 </table>
@@ -548,7 +552,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <p>There is no build, lint or unit-test step. Each test needs the real model and a running server.</p>
 <ol>
   <li>Start the server in a separate terminal: <code>./server.py</code>.</li>
-  <li>Run the API smoke test: <code>./smoke.sh</code>. It runs 11 cases on <code>test-images/sk_coffee.png</code>, 6 bad requests, a multi-view case and a video case. It saves <code>results/*.json</code>.</li>
+  <li>Run the API smoke test: <code>./smoke.sh</code>. It runs 12 cases on <code>test-images/sk_coffee.png</code> (one is a 12×12 grid in 4 batched chunks), 7 bad requests, a multi-view case and a video case. It saves <code>results/*.json</code>.</li>
   <li>Make sure the last line is <code>depth grid points: 64 | dopoints ok | multi-view x 0.652 | video points: 2</code>.</li>
   <li>Run the browser test: <code>tests/e2e.py</code>. It drives the app in headless Chrome and saves <code>results/shots/*.png</code>.</li>
   <li>Make sure the last line starts with <code>OK, screenshots in</code>.</li>
@@ -559,6 +563,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <p><code>smoke.sh</code> sends its requests to the URL in the environment variable <code>URL</code> (default <code>http://127.0.0.1:8000/api/generate</code>). The environment variable <code>MODEL</code> selects the model key (default <code>8B</code>). The environment variable <code>OUT</code> sets the results folder (default <code>results/</code>, or <code>results/MODEL/</code>). Use it for a different node, so that the results of the main node stay.</p>
 <p><code>smoke.sh</code> checks these conditions:</p>
 <ul>
+  <li>The 12×12 grid with <code>chunk=36</code> runs as 4 chunks and gives at least 108 of 144 depths. <code>chunk=-1</code> gives HTTP 400.</li>
   <li>After the depth grid, <code>GET /api/progress</code> gives the token count of that answer (<code>new_tokens</code>) and its <code>max_new_tokens</code>.</li>
   <li>Each answer names the model that was requested.</li>
   <li>The depth grid gives at least 48 of 64 points. The DoPoints answer has a <code>dopoints</code> element.</li>
@@ -681,13 +686,28 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <li>Smaller chunks change the depths more. There is no ground truth for this image, so this project does not know which result is nearer to the truth.</li>
   <li>More GPUs help when more than one user sends requests: one server with one model copy on each GPU. The server does not do this now.</li>
 </ul>
-<p>Recommendation: if the depth grid must be faster, batch 4 chunks on one GPU. On gc1 that gives 64 points in 4.7 s, against 70.1 s on spark3 now. This is not built (see <a href="#limitations">9</a>).</p>
+<p>The server now batches the depth grid (<code>chunk</code>, see <a href="#arch-server">2.1</a>). The app sends chunks of at most 36 points. Measured on gc6 (8B) after the change:</p>
+<table>
+  <tr><th>Image</th><th>Grid</th><th>Chunks</th><th>Time (s)</th><th>Points with a depth</th></tr>
+  <tr><td><code>sk_coffee.png</code></td><td>8×8, <code>smoke.sh</code> without <code>chunk</code></td><td class="n">1</td><td class="n">17.9</td><td>64 of 64</td></tr>
+  <tr><td><code>sk_coffee.png</code></td><td>12×12, <code>smoke.sh</code></td><td class="n">4 × 36</td><td class="n">10.6</td><td>at least 108 of 144</td></tr>
+  <tr><td>Street photo, 2756×3674 px (10.1 MP)</td><td>12×12, one conversation (before the change)</td><td class="n">1</td><td class="n">24.7</td><td><strong>0 of 144</strong></td></tr>
+  <tr><td>Street photo</td><td>12×12</td><td class="n">4 × 36</td><td class="n">12.0</td><td>108 of 144</td></tr>
+  <tr><td>Street photo</td><td>16×16</td><td class="n">8 × 32</td><td class="n">11.5</td><td>160 of 256</td></tr>
+  <tr><td>Street photo</td><td>24×24</td><td class="n">16 × 36</td><td class="n">15.3</td><td>396 of 576</td></tr>
+  <tr><td>Street photo</td><td>32×32, chunks of 64</td><td class="n">16 × 64</td><td class="n">26.5</td><td>575 of 1024</td></tr>
+  <tr><td>Street photo</td><td>32×32, chunks of 32</td><td class="n">32 × 32</td><td class="n">21.5</td><td>607 of 1024</td></tr>
+  <tr><td>Street photo, in the app (FoV known)</td><td>32×32</td><td class="n">29 × 35–36</td><td class="n">38.8 (with the FoV request)</td><td>692 of 1024</td></tr>
+</table>
+<p>On the street photo, the top three eighths of the image (sky and roofs) got no depth at any grid size. Below that, all grids filled almost every point. At the roof line, chunks of 32 gave depths for 75 % of the points, and chunks of 64 for 50 %. Thus the app uses small chunks. Up to 16×16, the batch costs no extra time; 32×32 took about 3 times as long as 16×16 in the app. A 32×32 surface also has more outliers (up to 40 m in the sky edge), which show as long spikes.</p>
+<p>The 8×8 row is the <code>smoke.sh</code> case without <code>chunk</code>. In the app, an 8×8 grid runs as 2 chunks of 32. On the street photo, the points without a depth are in the sky (the top 3 rows of 12, the top 6 rows of 16). A 16×16 grid takes the same time as a 12×12 grid, because the chunks run together. On spark3, the batched grid is slower (see the table above); 12×12 and 16×16 were not measured there.</p>
 
 <h2 id="troubleshooting">8. Troubleshooting</h2>
 <table>
   <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
   <tr><td>On an AWS GPU node (gc1, gc6), the server or <code>import torch</code> stops and does not continue after <code>Invalid handle. Cannot load symbol cublasLtGetVersion</code>. The GPUs show 0 MiB used.</td><td>The system <code>LD_LIBRARY_PATH</code> puts the CUDA libraries of <code>/usr/local/cuda</code> before the CUDA libraries of the torch wheel.</td><td>Start the server with <code>env -u LD_LIBRARY_PATH</code> (see <a href="#install-aws">4.5</a>).</td></tr>
   <tr><td>The weight download stops: no space left on the device</td><td>The home disk is too small for the weights (35 GB for 8B). On gc1, the home disk had 32 GB free.</td><td>Set <code>HF_HOME</code> to a large disk, for example <code>/opt/dlami/nvme/molmo3-hf</code>.</td></tr>
+  <tr><td>A large depth grid in one request gives <code>points_3d</code> with <code>depth</code> -1 for every point</td><td>Too many points in one conversation (144 failed, 100 worked on a 10 MP photo).</td><td>Send <code>chunk=36</code>. The app does this.</td></tr>
   <tr><td>Every answer is <code>&lt; 9 9 9 ...</code></td><td>Wrong transformers version (for example 5.26).</td><td>Delete the cached uv environment. Run <code>./server.py</code> again. Do not change the pins.</td></tr>
   <tr><td>Import error after a package update</td><td>A newer transitive package (for example <code>kernels</code>) is not compatible with transformers 5.5.3.</td><td>Delete the cached uv environment. Keep <code>exclude-newer</code>.</td></tr>
   <tr><td>HTTP 400 <code>not an image: …</code></td><td>Pillow cannot open the upload, or the file is truncated.</td><td>Send a complete PNG or JPEG file.</td></tr>
@@ -732,8 +752,9 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <li>A distance label is a depth along the camera axis. A label with <code>~</code> is an interpolation between depth samples, not a model answer for that point.</li>
   <li>Trajectory is unverified. The model card gives no trajectory prompt. Six phrasings returned single points, not an ordered trace.</li>
   <li>The app shows the DoPoints motion codes raw. The technical report (page 51) gives their meaning: a flag, then a unit motion (dx, dy, dz). The app does not draw the motion.</li>
-  <li>The depth surface comes from at most 12×12 = 144 depth samples. It does not show fine detail.</li>
-  <li>The server sends the depth grid as one request and runs one generation at a time on one GPU. Batched chunks (3.7 to 5.9 times faster, see <a href="#res-batch">7.4</a>) are measured only, not built. The server does not use more than one GPU.</li>
+  <li>The depth surface comes from at most 32×32 = 1024 depth samples. It does not show fine detail.</li>
+  <li>The chunks give depths that differ from one large conversation (median 5 to 12 %, see <a href="#res-batch">7.4</a>). This project does not know which is nearer to the truth.</li>
+  <li>The server runs one request at a time on one GPU. It does not use more than one GPU.</li>
   <li>The 3D box axes assume that <code>size[i]</code> runs along rotation column <code>i</code> (Omni3D convention). This is marked as a shortcut in <code>app.js</code>.</li>
   <li>The DoPoints decoding assumes that a DoPoints answer has no plain <code>&lt;points&gt;</code> tags. This is marked as a shortcut in <code>server.py</code>.</li>
   <li>The server has no authentication. Keep the default host <code>127.0.0.1</code>.</li>
@@ -746,7 +767,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td><code>server.py</code></td><td>uv script. Loads the model, serves <code>static/</code> and <code>POST /api/generate</code>.</td></tr>
   <tr><td><code>static/index.html</code></td><td>App layout, styles, Three.js import map.</td></tr>
   <tr><td><code>static/app.js</code></td><td>App logic: task presets, upload and video sampling, server calls, depth, scene, views.</td></tr>
-  <tr><td><code>smoke.sh</code></td><td>API smoke test: 11 single-image cases, 6 bad requests, a multi-view case and a video case.</td></tr>
+  <tr><td><code>smoke.sh</code></td><td>API smoke test: 12 single-image cases (one in batched chunks), 7 bad requests, a multi-view case and a video case.</td></tr>
   <tr><td><code>tests/e2e.py</code></td><td>Browser test (Playwright, Chrome).</td></tr>
   <tr><td><code>results/*.json</code></td><td>8B answers saved by <code>smoke.sh</code> (last run: spark3).</td></tr>
   <tr><td><code>results/4B/</code></td><td>4B answers (<code>MODEL=4B ./smoke.sh</code>) and 4B screenshots (<code>tests/e2e.py --model 4B</code>).</td></tr>

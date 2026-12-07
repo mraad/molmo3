@@ -66,3 +66,10 @@ was multi-view pointing (photo + other views of the same scene). No clip shows v
 - [x] smoke.sh: `OUT` override, so another node's results go to their own folder
 - [x] gc6: server with `env -u LD_LIBRARY_PATH`, smoke 8B + 4B pass -> results/gc6/; server and tunnel stopped
 - [x] docs/index.html 3, 4.5, 6.8, 7.1, 7.4, 8, 9, 10.1; README; CLAUDE.md
+
+## 2026-12-07: batched depth chunks, grid up to 16x16
+
+- [x] server.py: `chunk` form field splits points into equal chunks (max 16), one batched generate, merged answer with `chunks`
+- [x] app: depth grid sent with `chunk=36`, reads all `points_3d` elements; progress per chunk; grid max 32 (MAX_CHUNKS 32)
+- [x] smoke.sh: 12x12 chunked case (>= 108/144), `chunk=-1` 400; smoke 8B+4B and e2e 8B+4B pass on gc6; earlier answers unchanged
+- [x] Street photo: 12x12 108/144 in 12.0 s, 16x16 160/256 in 11.5 s (gc6); docs, README, CLAUDE.md, user guide

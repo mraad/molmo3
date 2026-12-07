@@ -61,7 +61,7 @@ Colors in the 3D scene: white = camera and frustum, green dots = depth samples, 
 7. Click **Run task**.
 8. Read the answer box. Turn the 3D scene with the mouse, or click **2D image** to see the results on the picture.
 
-Detect depth is slow: about 1.1 s per grid point with 8B, 0.7 s with 4B. A 6×6 grid took 42 s with 8B. While it runs, a progress bar below the status fills, and the status counts the points:
+Detect depth is slow on spark3: about 1.1 s per grid point with 8B, 0.7 s with 4B. A 6×6 grid took 42 s with 8B. The grid can be 2 to 32. The server runs a large grid as batched chunks of up to 36 points: on gc6, a 16×16 grid (256 points) took 12 s and a 32×32 grid (1024 points) took 39 s. While it runs, a progress bar below the status fills, and the status counts the points:
 
 ![The depth controls during Detect depth: the status reads "Detecting depth: 17 of 36 points…" above a half-full blue progress bar.](images/depth-progress.jpg)
 

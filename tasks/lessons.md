@@ -1,1 +1,2 @@
 - Unpinned transformers (5.26) decoded Molmo3 remote code as garbage on every device; pin trust_remote_code models to the versions their card tested (transformers==5.5.3, torch 2.11) and smoke-test one generate before building on it.
+- The depth grid allowed N up to 12 but was only tested at 6 and 8; 12x12 in one request returned no depths on a real photo. Rule: test each input range at its maximum, on a real photo, before you call it supported.

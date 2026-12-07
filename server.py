@@ -35,6 +35,8 @@ MODELS = {
     "8B": ("allenai/Molmo3-8B", "c142d44cd6a01715a847701b4e6c6c40a5476590"),
     "4B": ("allenai/Molmo3-4B", "59552be9728184f8ed4a852100119619032ee864"),
 }
+# A request with `chunk` splits its points into at most MAX_CHUNKS conversations, generated as one batch.
+MAX_CHUNKS = 32
 MAX_IMAGES, MAX_FRAMES = 5, 128  # Ai2's multi-image example stops at 5; the processor's video limit is 128
 # Memory budget per request, checked from file sizes and image headers before any pixels are decoded.
 # 64 MP is 128 app frames (640x480) or five 12 MP photos: ~190 MB as RGB, twice that while a video is stacked.
@@ -135,12 +137,14 @@ def decode(processor, ids, grounding, media, intrinsics):
 @app.post("/api/generate")
 def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model: str = Form(args.model),
              points: str = Form(""), times: str = Form(""), hfov: float = Form(0), vfov: float = Form(0),
-             max_new_tokens: int = Form(512)):
+             max_new_tokens: int = Form(512), chunk: int = Form(0)):
     """`image`: 1 to 5 images (repeat the field), or with `times` the frames of one video.
     `model`: a MODELS key. `points`: JSON list of {x_norm, y_norm, mm_ix?, time?}; rendered as a tag at
     `{points}` in the prompt (or appended). `mm_ix` is the image index, `time` the video time in seconds.
     `times`: JSON list of seconds, one per frame. `hfov`/`vfov` (degrees): the known camera of the first
-    image (or of the video), used to lift 3D boxes into camera coordinates."""
+    image (or of the video), used to lift 3D boxes into camera coordinates. `chunk`: if there are more points,
+    split them into equal chunks of at most this size, ask the prompt once per chunk in one batched generate,
+    and merge the answers (one request with 144 points returned no depths; 36 per chunk worked)."""
     if model not in MODELS:
         raise HTTPException(400, f"model must be one of {list(MODELS)}")
     if len(image) > (MAX_FRAMES if times else MAX_IMAGES):
@@ -164,6 +168,14 @@ def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model
                 "x_norm": float(p["x_norm"]), "y_norm": float(p["y_norm"])} for p in json.loads(points or "[]")]
     except Exception as e:
         raise HTTPException(400, f"bad points: {e}")
+    if chunk < 0:
+        raise HTTPException(400, "chunk must be 0 (no split) or more")
+    parts = [pts]
+    if pts and chunk and len(pts) > chunk:
+        k = -(-len(pts) // chunk)
+        if k > MAX_CHUNKS:
+            raise HTTPException(400, f"chunk gives {k} chunks; at most {MAX_CHUNKS}")
+        parts = [pts[i * len(pts) // k:(i + 1) * len(pts) // k] for i in range(k)]
     if times:  # the images are the frames of one video
         try:
             stamps = [float(t) for t in json.loads(times)]
@@ -189,30 +201,36 @@ def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model
             raise HTTPException(400, f"not an image: {e}")
         del opened  # only the decoded copies above stay alive
         processor, net = load(model)  # one model's processor never decodes the other model's output
-        grounding = None
-        if pts:
-            try:
-                tag, grounding = processor.encode_document({"type": "points", "coordinates": pts}, **sent)
-            except ValueError as e:  # e.g. mm_ix names an image that was not sent
-                raise HTTPException(400, f"bad points: {e}")
-            prompt = prompt.replace("{points}", tag) if "{points}" in prompt else f"{prompt} {tag}"
-        content = [{"type": kind}] * n_media + [{"type": "text", "text": prompt}]
-        message = {"role": "user", "content": content}
-        if grounding is not None:
-            message["grounding"] = grounding
+        convs, prompts = [], []
+        for part in parts:  # one conversation per chunk of points; without chunks, one conversation
+            text, grounding = prompt, None
+            if part:
+                try:
+                    tag, grounding = processor.encode_document({"type": "points", "coordinates": part}, **sent)
+                except ValueError as e:  # e.g. mm_ix names an image that was not sent
+                    raise HTTPException(400, f"bad points: {e}")
+                text = prompt.replace("{points}", tag) if "{points}" in prompt else f"{prompt} {tag}"
+            message = {"role": "user", "content": [{"type": kind}] * n_media + [{"type": "text", "text": text}]}
+            if grounding is not None:
+                message["grounding"] = grounding
+            convs.append([message]); prompts.append(text)
         t = time.time()
-        inputs = processor.apply_chat_template([message], tokenize=True, **sent).to(device)
+        # The processor takes the media of each conversation in order, so every conversation gets its own copy.
+        inputs = processor.apply_chat_template(convs, tokenize=True, **{k: v * len(convs) for k, v in sent.items()}).to(device)
         with torch.inference_mode():
             out = net.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
                                return_dict_in_generate=True, streamer=Progress(max_new_tokens))
-        ids = out.sequences[0, inputs["input_ids"].shape[1]:]
-        doc = decode(processor, ids, out.grounding[0], media, intrinsics)
+        start = inputs["input_ids"].shape[1]  # left-padded, so every answer starts here
+        docs = [decode(processor, out.sequences[b, start:], out.grounding[b], media, intrinsics) for b in range(len(convs))]
+        doc = dict(docs[0], text="\n".join(d["text"] for d in docs), multi_modal=[e for d in docs for e in d["multi_modal"]])
+        steps = out.sequences.shape[1] - start  # generation steps: the new tokens of the longest answer
         secs = time.time() - t
     for el in doc.get("multi_modal", []):
         if el.get("type") == "segmentation":
             el["mask_png"] = [mask_png(processor, r) for r in el.get("masks") or []]
-    doc.update(model=model, prompt=prompt, image_size=list(size0), seconds=round(secs, 2), new_tokens=int(ids.shape[0]))
-    print(f"{secs:6.1f}s {ids.shape[0]:4d} tok  {model} {len(image)} {kind}  {prompt[:80]!r}", flush=True)
+    doc.update(model=model, prompt="\n".join(prompts), image_size=list(size0), seconds=round(secs, 2), new_tokens=int(steps),
+               chunks=len(convs))
+    print(f"{secs:6.1f}s {steps:4d} tok  {model} {len(image)} {kind} x{len(convs)}  {prompts[0][:80]!r}", flush=True)
     return Response(json.dumps(doc, default=float), media_type="application/json")
 
 
