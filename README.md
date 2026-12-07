@@ -2,7 +2,7 @@
 
 Runs [allenai/Molmo3-8B](https://huggingface.co/allenai/Molmo3-8B) and [allenai/Molmo3-4B](https://huggingface.co/allenai/Molmo3-4B)
 locally and shows their 2D/3D outputs in a Three.js scene. Input: one image, 2–5 images of one scene (multi-view), or one video.
-Full documentation: `docs/index.html`. Model background: the Ai2 blog post [Molmo 3](https://allenai.org/blog/molmo3).
+Full documentation: `docs/index.html`. User guide with examples: `docs/USER_GUIDE.md`. Model background: the Ai2 blog post [Molmo 3](https://allenai.org/blog/molmo3).
 
 ## GPU node (spark3)
 
