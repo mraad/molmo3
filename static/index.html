@@ -27,6 +27,10 @@
   #status { margin-top: 8px; color: #8c8; min-height: 1.4em; }
   #depthBar { width: 100%; }
   #answer { white-space: pre-wrap; background: #0d0d0d; padding: 8px; margin-top: 8px; border-radius: 4px; max-height: 160px; overflow: auto; }
+  .markdown { white-space: normal; overflow-wrap: anywhere; }
+  .markdown p, .markdown ol, .markdown ul { margin: .4em 0; }
+  .markdown ol, .markdown ul { padding-left: 1.6em; }
+  .grounding::before { content: ""; display: inline-block; width: .75em; height: .75em; border-radius: 50%; background: var(--dot); margin-right: .25em; }
   details { margin-top: 8px; } pre { white-space: pre-wrap; font-size: 11px; max-height: 260px; overflow: auto; background: #0d0d0d; padding: 6px; }
   .hint { color: #777; font-size: 11px; }
   #legend { position: absolute; bottom: 10px; left: 10px; color: #aaa; font-size: 11px; background: #000a; padding: 6px 8px; border-radius: 4px; }
@@ -41,8 +45,8 @@
 <body>
 <div id="side">
   <h1>Molmo3 3D Explorer</h1>
-  <input type="file" id="file" accept="image/*,video/*" multiple aria-label="Upload 1 to 5 images, or one video">
-  <div class="hint">1 to 5 images (views of one scene), or one video. A video is sampled at 2 frames per second, up to
+  <input type="file" id="file" accept="image/*,video/*" multiple aria-label="Upload 1 to 7 images, or one video">
+  <div class="hint">1 to 7 images (views of one scene), or one video. A video is sampled at 2 frames per second, up to
     <input type="number" id="frames" min="2" max="128" value="32" aria-label="Maximum video frames"> frames.</div>
   <select id="viewSel" hidden aria-label="Image or video frame shown"></select>
   <canvas id="preview" width="360" height="240" aria-label="Image preview. Click to add input points."></canvas>
@@ -78,8 +82,9 @@
     <button id="wireBtn" class="alt">Wireframe</button>
     <button id="meshBtn" class="alt">Hide surface</button>
   </div>
-  <div id="legend">White: camera + frustum · Yellow: rays · Spheres: grounded points · Cyan: normals · Orange: 3D boxes · Magenta: paths</div>
+  <div id="legend">White: camera + frustum · Yellow: rays · Spheres: grounded points · Cyan: normals · Orange: 3D boxes · Magenta: paths and motion arrows</div>
 </div>
+<script src="vendor/markdown-it.min.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -19,15 +19,15 @@ const PRESETS = {
   depthPts:   ['Depth at clicked points', 'What is the depth of {points}?'],
   normalPts:  ['Normals at clicked points', 'What is the surface normal at each of these points? {points}'],
   afford:     ['Affordance (where to grasp)', 'Point to where I should grasp the {q}.'],
-  trajectory: ['Trajectory (prompt unverified: returned single points in tests)', 'Draw the trajectory to {q}.'],
+  trajectory: ['Trajectory (optionally click start and destination)', 'Predict five ordered 2D waypoints for this action: {q}. Both axes range from 0 to 1000. Output only a JSON array of [x,y] pairs.'],
   dopoints:   ['DoPoints (step-by-step with points)', 'Give step-by-step instructions, with points, to {q}.'],
   spatial:    ['Spatial QA', '{q}'],
   // {n} is the image count. The model answers one line per image: a point, or "not visible."
-  multiview:  ['Multi-view point (2–5 images; click a point in image 1)', 'Track this point from Image 1 through all {n} images: {points}'],
+  multiview:  ['Multi-view point (2–7 images; click a point in image 1)', 'Track this point from Image 1 through all {n} images: {points}'],
   videoCap:   ['Video: describe', 'Describe this video.'],
   track:      ['Video: track', 'Track the {q}.'],
 };
-const MAX_IMAGES = 5;  // the server's limit
+const MAX_IMAGES = 7;  // the server's limit
 // Depth points per batched chunk: one request with 144 points returned no depths on a 10 MP photo; 36 per chunk worked.
 const DEPTH_CHUNK = 36;
 
@@ -36,7 +36,8 @@ const state = {
   times: null,        // video only: the time of each frame, in seconds
   view: 0,            // index of the image or frame in the preview. Image 1 (index 0) owns the 3D scene and the depth
   hfov: 60, vfov: 45, fovKnown: false,  // degrees; reset per upload
-  depth: [],          // [{u, v, d}] metric depth samples (normalized image coords)
+  depth: [],          // valid metric depth samples at normalized image coordinates
+  depthGrid: null,    // validity of each requested cell
   clicks: [],         // [{x_norm, y_norm, mm_ix | time}] user input points
   doc: null,          // last answer; rebuildScene re-places it whenever depth or FoV changes
   masks: [],          // tinted mask canvases for doc (decoded once, async); each has .view
@@ -80,7 +81,7 @@ $('file').onchange = () => $('file').files.length && busy('Loading', async () =>
   if (!video && fs.length > MAX_IMAGES) throw fail(`Choose at most ${MAX_IMAGES} images.`);
   const { files, imgs, times = null } = video ? await sampleVideo(fs[0]) : { files: fs, imgs: await Promise.all(fs.map((f) => createImageBitmap(f))) };
   const W = imgs[0].width, H = imgs[0].height;
-  Object.assign(state, { files, imgs, times, depth: [], clicks: [], doc: null, masks: [], fovKnown: false, hfov: 60 });
+  Object.assign(state, { files, imgs, times, depth: [], depthGrid: null, clicks: [], doc: null, masks: [], fovKnown: false, hfov: 60 });
   state.vfov = 2 * Math.atan(Math.tan(state.hfov / 2 * DEG) * H / W) / DEG;
   $('viewSel').replaceChildren(...imgs.map((_, i) => new Option(times ? `Frame ${i + 1} of ${imgs.length} (${times[i].toFixed(1)} s)` : `Image ${i + 1} of ${imgs.length}`, i)));
   $('viewSel').hidden = imgs.length < 2;
@@ -161,11 +162,42 @@ function runTask() {
     // Keep one camera for the whole scene: give 3D boxes the known FoV (card: "..., vfov=45.00 and hfov=60.00.").
     if (task === 'box3d' && state.fovKnown && !/vfov=/.test(prompt))
       prompt = prompt.replace(/\.?\s*$/, `, vfov=${state.vfov.toFixed(2)} and hfov=${state.hfov.toFixed(2)}.`);
+    let endpoints;
+    if (task === 'trajectory') {
+      if (state.imgs.length !== 1 || state.times) throw fail('Choose one image for a trajectory.');
+      if (state.clicks.length) {
+        if (state.clicks.length !== 2) throw fail('Click the start and destination, or clear the clicks.');
+        endpoints = state.clicks.map(c => [c.x_norm, c.y_norm]);
+        const [start, end] = endpoints.map(p => JSON.stringify(p.map(t => Math.round(t * 1000))));
+        prompt += ` Fill in the three intermediate waypoints along the path in image coordinates (0-1000). Copy the first and last pairs exactly. Return this JSON array with the question marks replaced by numbers: [${start},[?,?],[?,?],[?,?],${end}]`;
+      }
+    }
     const doc = await callModel(prompt, { points: usesPoints ? state.clicks : null,
       maxTokens: { caption: 1024, dopoints: 1024, videoCap: 1024, track: 2048 }[task] ?? 512 });
-    await showDoc(doc);
+    if (task === 'trajectory') {
+      const path = trajectoryPoints(doc);
+      const near = (c, xy) => Math.hypot(c.x_norm - xy[0], c.y_norm - xy[1]) <= 0.05;
+      if (!path || (endpoints && (!near(path[0], endpoints[0]) || !near(path.at(-1), endpoints[1])))) {
+        await showDoc({ ...doc, multi_modal: [] });
+        throw fail('No moving trajectory matching the request. See Raw JSON.');
+      }
+      await showDoc({ ...doc, multi_modal: [{ type: 'points', ordered: true, coordinates: path }] });
+    } else await showDoc(doc);
     status(`Done in ${doc.seconds}s (${doc.model}, ${doc.new_tokens} tokens). ${state.fovKnown ? `FoV ${state.hfov.toFixed(1)}°×${state.vfov.toFixed(1)}°` : 'FoV assumed (run Detect depth or the FoV task).'}`);
   });
+}
+
+function trajectoryPoints(doc) {
+  let coords = doc.multi_modal?.find(e => e.type === 'points' && e.ordered)?.coordinates;
+  if (!coords) {
+    let pairs;
+    try { pairs = JSON.parse(doc.text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '')); }
+    catch { return null; }
+    if (!Array.isArray(pairs) || !pairs.every(p => Array.isArray(p) && p.length === 2 &&
+        p.every(v => Number.isFinite(v) && v >= 0 && v <= 1000))) return null;
+    coords = pairs.map(([x, y]) => ({ x_norm: x / 1000, y_norm: y / 1000 }));
+  }
+  return coords.some(c => c.x_norm !== coords[0].x_norm || c.y_norm !== coords[0].y_norm) ? coords : null;
 }
 
 function detectDepth() {
@@ -188,13 +220,20 @@ function detectDepth() {
     const doc = await callModel(PRESETS.depthPts[1], { points: grid, maxTokens, firstOnly: true, model, chunk: DEPTH_CHUNK })
       .finally(() => clearInterval(poll));
     // Points come back sorted by position, not input order, so use the returned coordinates as-is.
-    const depth = (doc.multi_modal || []).filter((e) => e.type === 'points_3d').flatMap((e) => e.coordinates).filter((c) => c.depth > 0).map((c) => ({ u: c.x_norm, v: c.y_norm, d: c.depth }));
-    if (!depth.length) throw fail('No depth samples returned. See Raw JSON. The previous depth is kept.');
-    state.depth = depth;
+    const samples = (doc.multi_modal || []).filter(e => e.type === 'points_3d').flatMap(e => e.coordinates);
+    if (!samples.length) throw fail('No depth samples returned. See Raw JSON. The previous depth is kept.');
+    const cells = new Uint8Array(n * n);
+    const depth = [];
+    for (const c of samples) {
+      if (!(c.depth > 0 && Number.isFinite(c.x_norm) && Number.isFinite(c.y_norm))) continue;
+      cells[depthCell(c.x_norm, c.y_norm, n)] = 1;
+      depth.push({ u: c.x_norm, v: c.y_norm, d: c.depth });
+    }
+    Object.assign(state, { depth, depthGrid: { n, cells } });
     rebuildScene(); setPOV();
     const ds = state.depth.map((s) => s.d);
     $('answer').textContent = `${state.fovKnown ? '' : 'Assumed '}FoV ${state.hfov.toFixed(1)}° × ${state.vfov.toFixed(1)}° (${fovDoc.text})\n` +
-      `${state.depth.length}/${n * n} depth samples, ${Math.min(...ds).toFixed(2)}–${Math.max(...ds).toFixed(2)} m`;
+      `${state.depth.length}/${n * n} depth samples, ${ds.length ? Math.min(...ds).toFixed(2) + "–" + Math.max(...ds).toFixed(2) + " m" : "no valid depth"}`;
     status(`Depth done in ${(fovDoc.seconds + doc.seconds).toFixed(1)}s (${doc.model}).`);
   }).finally(() => { bar.hidden = true; });
 }
@@ -221,7 +260,18 @@ function project(p) {
 }
 // Inverse-distance-weighted depth from the sparse samples; null when there are none.
 function depthAt(u, v) {
-  if (!state.depth.length) return null;
+  if (!state.depth.length || !hasDepthCell(u, v)) return null;
+  return interpolateDepth(u, v);
+}
+function depthCell(u, v, n) {
+  const cell = t => Math.max(0, Math.min(n - 1, Math.floor(t * n)));
+  return cell(v) * n + cell(u);
+}
+function hasDepthCell(u, v) {
+  const { cells, n } = state.depthGrid;
+  return cells[depthCell(u, v, n)] === 1;
+}
+function interpolateDepth(u, v) {
   let wsum = 0, dsum = 0;
   for (const s of state.depth) {
     const q = (s.u - u) ** 2 + (s.v - v) ** 2;
@@ -308,11 +358,20 @@ function rebuildScene() {
 
   // Depth surface: each vertex of a grid unprojected at its interpolated metric depth.
   if (state.depth.length) {
-    const seg = 96, geo = new THREE.PlaneGeometry(1, 1, seg, Math.max(2, Math.round(seg * canvas.height / canvas.width)));
+    const { n } = state.depthGrid;
+    const cols = n * Math.ceil(96 / n), rows = n * Math.max(1, Math.round(96 * canvas.height / canvas.width / n));
+    const geo = new THREE.PlaneGeometry(1, 1, cols, rows);
+    const indices = geo.index.array, visible = [];
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      if (!hasDepthCell((i + 0.5) / cols, (j + 0.5) / rows)) continue;
+      const offset = 6 * (j * cols + i);
+      visible.push(...indices.subarray(offset, offset + 6));
+    }
+    geo.setIndex(visible);
     const pos = geo.attributes.position, uv = geo.attributes.uv;
     for (let i = 0; i < pos.count; i++) {
       const u = uv.getX(i), v = 1 - uv.getY(i);
-      const p = unproject(u, v, depthAt(u, v)); pos.setXYZ(i, p.x, p.y, p.z);
+      const p = unproject(u, v, interpolateDepth(u, v)); pos.setXYZ(i, p.x, p.y, p.z);
     }
     surface.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, wireframe: wire })));
     for (const s of state.depth) {
@@ -352,6 +411,7 @@ const in3d = (view) => view === 0 && !state.times;
 // estimate ("~"), else none. Depth is along the camera axis, as the model gives it, not the straight-line distance.
 function distLabel(d, u, v, view) {
   if (d > 0) return `${d.toFixed(2)} m`;
+  if (d != null) return undefined;
   const est = in3d(view) ? depthAt(u, v) : null;
   return est == null ? undefined : `~${est.toFixed(2)} m`;
 }
@@ -361,12 +421,35 @@ function addPath(coords, color) {
     if (cs.length > 1) state.overlays.push({ kind: 'path', color, view, pts: cs.map((c) => [c.x_norm, c.y_norm]) });
 }
 
-// An ordered path: a 3D line through the points on image 1, and a 2D path on each image.
+function canPlace(c) {
+  return c.depth != null ? c.depth > 0 : !state.depthGrid || hasDepthCell(c.x_norm, c.y_norm);
+}
 function addOrdered(coords) {
-  const ps = coords.filter((c) => in3d(viewOf(c))).map((c) => place(c.x_norm, c.y_norm, c.depth));
-  if (ps.length > 1) results.add(line(ps, PATH));
+  const firstView = coords.filter(c => in3d(viewOf(c)));
+  if (firstView.length > 1 && firstView.every(canPlace))
+    results.add(line(firstView.map(c => place(c.x_norm, c.y_norm, c.depth)), PATH));
   addPath(coords, PATH);
 }
+
+const markdown = window.markdownit({ html: false, breaks: true }).disable('image');
+markdown.inline.ruler.before('html_inline', 'grounded_points', (parser, silent) => {
+  if (parser.src[parser.pos] !== '<') return false;
+  const match = /^<(dopoints|points) id="(\d+)">([^<]*)<\/\1>/.exec(parser.src.slice(parser.pos, parser.posMax));
+  if (!match) return false;
+  if (!silent) {
+    const anchor = parser.env.anchors.get(Number(match[2]));
+    if (anchor) {
+      const span = parser.push('grounding_open', 'span', 1);
+      span.attrSet('class', 'grounding');
+      span.attrSet('style', `--dot: ${anchor.color}`);
+      span.attrSet('title', anchor.label);
+    }
+    parser.push('text', '', 0).content = match[3] || anchor?.label || '';
+    if (anchor) parser.push('grounding_close', 'span', -1);
+  }
+  parser.pos += match[0].length;
+  return true;
+});
 
 // Build the 3D results, 2D overlays and answer text for state.doc from the current depth and FoV. Sync, so safe in rebuildScene.
 // Every result gets a 2D overlay on its own image or frame. Only results on image 1 go into the 3D scene; a video has none.
@@ -374,9 +457,10 @@ function placeResults() {
   clearGroup(results); state.overlays = [];
   const doc = state.doc;
   if (!doc) { $('answer').textContent = ''; return redraw(); }
-  const cam = parseFov(doc), lines = [doc.text];
+  const cam = parseFov(doc), lines = [], anchors = new Map();
   const where = (views) => (state.imgs.length > 1 ? ` on ${state.times ? 'frame' : 'image'} ${[...views].map((v) => v + 1).join(', ')}` : '');
   if (cam) lines.push(`camera: hfov ${cam[0].toFixed(1)}°, vfov ${cam[1].toFixed(1)}°`);
+  let step = 0;
   for (const [i, el] of (doc.multi_modal || []).entries()) {
     const color = colorOf(i);
     if (el.type === 'camera_intrinsics') continue;
@@ -413,9 +497,23 @@ function placeResults() {
       if (c.x_norm == null) continue;
       const cv = viewOf(c); views.add(cv);
       state.overlays.push({ kind: 'pt', u: c.x_norm, v: c.y_norm, color: track ? colorOf(c.object_id) : color, view: cv, label: distLabel(c.depth, c.x_norm, c.y_norm, cv) });
-      if (!in3d(cv)) continue;
+      if (el.type === 'dopoints') {
+        const anchor = state.overlays.at(-1);
+        anchor.label = ['Step ' + (++step), anchor.label].filter(Boolean).join(' · ');
+        anchors.set(el.grounding_id, anchor);
+      } else if (el.type === 'points') {
+        anchors.set(el.grounding_id, { color, label: el.label || 'Point' });
+      }
+      if (!in3d(cv) || !canPlace(c)) continue;
       const p = place(c.x_norm, c.y_norm, c.depth);
       addPoint(p, color);
+      if (el.type === 'dopoints') {
+        const [, flag, ...vector] = el.motion_codes || [];
+        const [x, y, z] = vector.map(Number);
+        const length = Math.hypot(x, y, z);
+        if (flag === '1' && vector.length === 3 && Number.isFinite(length) && length > 0)
+          results.add(new THREE.ArrowHelper(new THREE.Vector3(x, -y, -z).normalize(), p, 0.3 * -p.z, PATH));
+      }
       if (el.type === 'points_normal' && c.nx != null) {
         results.add(new THREE.ArrowHelper(new THREE.Vector3(c.nx, -c.ny, -c.nz).normalize(), p, 0.3 * -p.z, NORMAL, 0.08 * -p.z, 0.05 * -p.z));
       }
@@ -426,9 +524,10 @@ function placeResults() {
     const depths = el.coordinates.filter((c) => c.depth > 0).map((c) => c.depth.toFixed(2) + ' m');
     lines.push(`${el.type} ${el.label ?? ''}: ${el.coordinates.length} point(s)${depths.length ? ' at ' + depths.join(', ') : ''}${where(views)}`);
   }
-  // DoPoints: one point per step; link the steps in order.
-  addOrdered((doc.multi_modal || []).filter((e) => e.type === 'dopoints').map((e) => e.coordinates[0]));
-  $('answer').textContent = lines.join('\n');
+  const body = document.createElement('div');
+  body.className = 'markdown';
+  body.innerHTML = markdown.render(doc.text || '', { anchors });
+  $('answer').replaceChildren(body, document.createTextNode(lines.join('\n')));
   redraw();
 }
 

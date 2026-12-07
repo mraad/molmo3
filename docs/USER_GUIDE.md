@@ -36,7 +36,7 @@ To stop: press Ctrl-C in the tunnel terminal, then run `ssh spark3 tmux kill-ses
 
 | Part | Use |
 | --- | --- |
-| **Choose Files** | Upload 1 to 5 images, or one video. The number field next to it sets the video frame limit (2 to 128, default 32). |
+| **Choose Files** | Upload 1 to 7 images, or one video. The number field next to it sets the video frame limit (2 to 128, default 32). |
 | **Preview** | The selected image. Click it to add points (white crosses). The results show on it too. |
 | **Clear points / Clear results** | Remove your clicks, or the last answer. |
 | **Model** | `8B` (default) or `4B`. The server loads 4B on its first use. |
@@ -147,7 +147,7 @@ Without a known FoV, the model uses its own camera (55.4° wide) and puts the cu
   1. "Grasp the handle of the spoon resting on the saucer."
   2. "Place the spoon into the coffee cup."
 
-A magenta line joins the steps in the 2D view and in the 3D scene. See Figure 5 in [`docs/index.html`](index.html#use-scene).
+The preview numbers the steps. A magenta 3D arrow shows the predicted direction when the model supplies one.
 
 ### 4.11 Ask a spatial question
 
@@ -220,8 +220,8 @@ Recorded differences on `sk_coffee.png`:
 | --- | --- |
 | "Upload an image first." | Upload an image. |
 | "Click the image to add points first." | Click the preview, then run the task again. |
-| "Choose at most 5 images." | Select 1 to 5 images. |
-| "Upload 2 to 5 images first." | Multi-view point needs 2 or more images, not a video. |
+| "Choose at most 7 images." | Select 1 to 7 images. |
+| "Upload 2 to 7 images first." | Multi-view point needs 2 or more images, not a video. |
 | "The browser cannot play this video." | Convert the video to MP4 (H.264). |
 | No result shows after a video or multi-view task | Select the frame or image named in the answer box. |
 | A point has no distance label | Run Detect depth, or use "Depth of object". |

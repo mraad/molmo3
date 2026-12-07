@@ -46,7 +46,7 @@
 
 <h2 id="overview">1. Overview</h2>
 <p>This project runs the <a href="https://huggingface.co/allenai/Molmo3-8B">allenai/Molmo3-8B</a> and <a href="https://huggingface.co/allenai/Molmo3-4B">allenai/Molmo3-4B</a> vision-language models on your own computer.
-The input is one image, 2 to 5 images of one scene, or one video.
+The input is one image, 2 to 7 images of one scene, or one video.
 It has two parts:</p>
 <ul>
   <li>The <strong>server</strong> (<code>server.py</code>). It loads the model and answers two HTTP endpoints: one for the model, one for the progress of a generation.</li>
@@ -76,8 +76,8 @@ The facts in this section come from that post. This project did not reproduce th
   <li>2D tasks: pointing and segmentation. Segmentation uses a mask token in the model, not a separate segmentation model.</li>
   <li>Pointing uses special tokens (the MolmoPoint architecture), not coordinates written as text.</li>
   <li>The model gives a confidence for each grounding. You can set a threshold for "no match".</li>
-  <li>DoPoints: step-by-step instructions with one point and one motion per step. The post names four motion types: holding, moving in a direction across the image, pressing inward, and pulling outward. The technical report (page 51) gives the numbers after each point as a flag and a unit motion (dx, dy, dz). This project did not check that page.</li>
-  <li>The post gives no prompt templates and no trajectory prompt. The prompts in this project come from the model card.</li>
+  <li>DoPoints: step-by-step instructions with one point and one motion per step. The post names four motion types: holding, moving in a direction across the image, pressing inward, and pulling outward. The technical report (page 51) gives the numbers after each point as a flag and a unit motion (dx, dy, dz).</li>
+  <li>The post gives no prompt templates and no trajectory prompt. Most of the presets follow the model card. The trajectory preset requests ordered 2D waypoints.</li>
 </ul>
 <p>Results that Ai2 reports for the 8B model on the tasks that this app shows (the competitor names are as written in the post):</p>
 <table>
@@ -159,7 +159,7 @@ The five playback IDs were checked on 2026-12-07: each one is in the post, and e
   <li>The table <code>MODELS</code> in <code>server.py</code> maps the keys <code>8B</code> and <code>4B</code> to a model repo and a pinned commit (see <a href="#model">1.1</a>). A request names a key, never a repo.</li>
   <li>The server loads the <code>--model</code> key at startup. It loads the other model on the first request that names it. A loaded model stays in memory.</li>
   <li>Each model has its own processor. The server decodes an answer only with the processor of the model that made it.</li>
-  <li>A request has 1 to 5 images. The server puts one image item per file before the text. The model sees them as <code>Image 1</code>, <code>Image 2</code>, and so on.</li>
+  <li>A request has 1 to 7 images. The server puts one image item per file before the text. The model sees them as <code>Image 1</code>, <code>Image 2</code>, and so on.</li>
   <li>If the request has <code>times</code>, the images are the frames of one video. The server stacks them into one video item (<code>frames</code> and <code>timestamps</code>). It does not decode video files, so it needs no video library.</li>
   <li>If the request has points, the server encodes them with <code>processor.encode_document</code>. The tag replaces <code>{points}</code> in the prompt. If the prompt has no <code>{points}</code>, the server appends the tag. A point names its image with <code>mm_ix</code>, or its video time with <code>time</code>.</li>
   <li>If the request has <code>hfov</code> and <code>vfov</code> above 0, the server passes them as the camera intrinsics of the first image (or of the video) to the decoder. The decoder uses them to lift 3D boxes into camera coordinates.</li>
@@ -183,7 +183,7 @@ z = −d</code></pre>
 
 <h3 id="arch-app">2.3 App data flow</h3>
 <ol>
-  <li>You upload 1 to 5 images, or one video. For a video, <code>sampleVideo</code> samples the frames in the browser (see <a href="#use-video">6.6</a>). The app resets the state and assumes hfov = 60°. It calculates vfov from the aspect ratio of image 1.</li>
+  <li>You upload 1 to 7 images, or one video. For a video, <code>sampleVideo</code> samples the frames in the browser (see <a href="#use-video">6.6</a>). The app resets the state and assumes hfov = 60°. It calculates vfov from the aspect ratio of image 1.</li>
   <li>You run a task. <code>callModel</code> sends all the images (or the frames and their times) and the model key. If the FoV is known, the request includes it.</li>
   <li><code>showDoc</code> receives the answer. It decodes all masks once, in parallel, at the size of the preview canvas. If no FoV is known and the answer has a camera, the app adopts that camera.</li>
   <li><code>rebuildScene</code> runs when the depth or the FoV changes. It rebuilds the camera, the frustum, the image plane and the depth surface. Then it calls <code>placeResults</code>.</li>
@@ -312,7 +312,7 @@ URL=http://127.0.0.1:8001/api/generate MODEL=4B OUT=results/gc6/4B ./smoke.sh</c
 <p>Size limits for one request. The server checks them from the file sizes and the image headers, before it decodes any pixels:</p>
 <table>
   <tr><th>Limit</th><th>Value</th></tr>
-  <tr><td>Images, or video frames with <code>times</code></td><td>1 to 5 images, or 1 to 128 frames</td></tr>
+  <tr><td>Images, or video frames with <code>times</code></td><td>1 to 7 images, or 1 to 128 frames</td></tr>
   <tr><td>Bytes per file</td><td>32 MB</td></tr>
   <tr><td>Bytes per request</td><td>256 MB</td></tr>
   <tr><td>Pixels per image</td><td>25 MP (megapixels)</td></tr>
@@ -384,10 +384,10 @@ URL=http://127.0.0.1:8001/api/generate MODEL=4B OUT=results/gc6/4B ./smoke.sh</c
   <tr><td>Depth at clicked points</td><td><code>What is the depth of {points}?</code></td><td><code>points_3d</code></td></tr>
   <tr><td>Normals at clicked points</td><td><code>What is the surface normal at each of these points? {points}</code></td><td><code>points_normal</code></td></tr>
   <tr><td>Affordance</td><td><code>Point to where I should grasp the {q}.</code></td><td><code>points</code></td></tr>
-  <tr><td>Trajectory (unverified)</td><td><code>Draw the trajectory to {q}.</code></td><td>single points in tests</td></tr>
+  <tr><td>Trajectory</td><td><code>Predict ordered 2D waypoints for the specified action.</code></td><td>ordered waypoints</td></tr>
   <tr><td>DoPoints</td><td><code>Give step-by-step instructions, with points, to {q}.</code></td><td><code>dopoints</code> (one per step)</td></tr>
   <tr><td>Spatial QA</td><td><code>{q}</code></td><td>text</td></tr>
-  <tr><td>Multi-view point (2 to 5 images)</td><td><code>Track this point from Image 1 through all {n} images: {points}</code></td><td><code>points</code>, one element for each image where the point is visible</td></tr>
+  <tr><td>Multi-view point (2 to 7 images)</td><td><code>Track this point from Image 1 through all {n} images: {points}</code></td><td><code>points</code>, one element for each image where the point is visible</td></tr>
   <tr><td>Video: describe</td><td><code>Describe this video.</code></td><td>text only</td></tr>
   <tr><td>Video: track</td><td><code>Track the {q}.</code></td><td><code>video_tracks</code></td></tr>
 </table>
@@ -399,7 +399,7 @@ URL=http://127.0.0.1:8001/api/generate MODEL=4B OUT=results/gc6/4B ./smoke.sh</c
 <ul>
   <li>Grounded points as colored dots.</li>
   <li>Masks as colored areas.</li>
-  <li>Paths (ordered points and DoPoints steps) as magenta lines.</li>
+  <li>Paths (ordered waypoints) as magenta lines.</li>
   <li>3D boxes as orange edges, projected with the current FoV. The app draws a box only if all its corners are in front of the camera.</li>
   <li>Clicked points as white crosses.</li>
   <li>The distance in meters next to each grounded point (see below).</li>
@@ -430,7 +430,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td>Colored spheres</td><td>Grounded points.</td></tr>
   <tr><td>Cyan arrows</td><td>Surface normals.</td></tr>
   <tr><td>Orange boxes</td><td>3D bounding boxes.</td></tr>
-  <tr><td>Magenta lines</td><td>Paths (ordered points and DoPoints steps).</td></tr>
+  <tr><td>Magenta lines</td><td>Paths (ordered waypoints).</td></tr>
 </table>
 <p>Toolbar buttons:</p>
 <ul>
@@ -446,15 +446,15 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 </figure>
 
 <figure>
-<img src="images/camera-view.jpg" width="600" style="max-width:100%;height:auto" alt="Camera view with a magenta DoPoints path from the spoon handle to the cup, the labels ~0.89 m and ~0.64 m at the two steps, and two white crosses for clicked points.">
-<figcaption>Figure 5. Camera view after DoPoints "put the spoon in the cup". The magenta path links the two steps. The labels are distances estimated from the depth surface. The white crosses are clicked points.</figcaption>
+<img src="images/camera-view.jpg" width="600" style="max-width:100%;height:auto" alt="Camera view with numbered anchors at the spoon handle and coffee cup.">
+<figcaption>Figure 5. Camera view after DoPoints "put the spoon in the cup". The numbered anchors identify the steps. Neither step supplied a motion direction. The labels are distances estimated from the depth surface. The white crosses are clicked points.</figcaption>
 </figure>
 
 <h3 id="use-views">6.5 Use several views</h3>
-<p>Upload 2 to 5 images of one scene to find one point in each image. The model answers one line for each image: a point, or <code>not visible.</code></p>
+<p>Upload 2 to 7 images of one scene to find one point in each image. The model answers one line for each image: a point, or <code>not visible.</code></p>
 <ol>
   <li>Click the file button.</li>
-  <li>Select 2 to 5 images together. The first file is image 1. The status shows <code>N images loaded.</code></li>
+  <li>Select 2 to 7 images together. The first file is image 1. The status shows <code>N images loaded.</code></li>
   <li>Make sure the view list above the preview shows <code>Image 1 of N</code>.</li>
   <li>Select the task "Multi-view point".</li>
   <li>Click the point in the preview of image 1. A white cross shows the point.</li>
@@ -567,7 +567,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <li>After the depth grid, <code>GET /api/progress</code> gives the token count of that answer (<code>new_tokens</code>) and its <code>max_new_tokens</code>.</li>
   <li>Each answer names the model that was requested.</li>
   <li>The depth grid gives at least 48 of 64 points. The DoPoints answer has a <code>dopoints</code> element.</li>
-  <li>The server gives HTTP 400 for an unknown model key, a point with an <code>mm_ix</code> that has no image, two times for one frame, <code>times</code> that is not JSON, and 6 images.</li>
+  <li>The server gives HTTP 400 for an unknown model key, a point with an <code>mm_ix</code> that has no image, two times for one frame, <code>times</code> that is not JSON, and 8 images.</li>
   <li>The server gives HTTP 413 for a PNG header that claims 6000×6000 px (36 MP). It refuses the file from its header, before it decodes pixels.</li>
   <li>If the server is not running, the test stops at the first case and the saved results do not change.</li>
   <li>Multi-view: on the stereo pair, the point in image 2 is on the same row as the point in image 1 (difference in <code>y_norm</code> below 0.03) and is not farther right. The pair is rectified, so this must be true for a correct match.</li>
@@ -585,7 +585,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <li>Normals at 2 clicked points make exactly 2 arrows.</li>
   <li>The answer of each task names the selected model.</li>
   <li>Distance labels: no label before "Detect depth", a <code>~</code> label from the depth surface after it, and a label without <code>~</code> for the box center and for "Depth of object".</li>
-  <li>An upload of 6 images is refused.</li>
+  <li>An upload of 8 images is refused.</li>
   <li>Multi-view: a click in image 1 of the stereo pair gives a point overlay on image 1 and on image 2. Image 2 opens the 2D view. "3D scene" goes back to image 1.</li>
   <li>Video: the app samples <code>coffee_pan.mp4</code> (4 s) as 8 frames from 0 s to 3.5 s. "Video: track" gives points on 4 frames or more, and nothing in the 3D scene. A click on a frame has the time of that frame. "Video: describe" gives text.</li>
   <li>The browser console shows no errors. Expected messages for the user go to the status line, not to the console, so the test needs no exceptions.</li>
@@ -711,7 +711,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td>Every answer is <code>&lt; 9 9 9 ...</code></td><td>Wrong transformers version (for example 5.26).</td><td>Delete the cached uv environment. Run <code>./server.py</code> again. Do not change the pins.</td></tr>
   <tr><td>Import error after a package update</td><td>A newer transitive package (for example <code>kernels</code>) is not compatible with transformers 5.5.3.</td><td>Delete the cached uv environment. Keep <code>exclude-newer</code>.</td></tr>
   <tr><td>HTTP 400 <code>not an image: …</code></td><td>Pillow cannot open the upload, or the file is truncated.</td><td>Send a complete PNG or JPEG file.</td></tr>
-  <tr><td>HTTP 400 <code>send 1..5 images, or 1..128 frames with `times`</code></td><td>Too many files in one request.</td><td>Send at most 5 images, or at most 128 video frames.</td></tr>
+  <tr><td>HTTP 400 <code>send 1..7 images, or 1..128 frames with `times`</code></td><td>Too many files in one request.</td><td>Send at most 7 images, or at most 128 video frames.</td></tr>
   <tr><td>HTTP 413 <code>files must be at most 32 MB each, 256 MB in all</code></td><td>An upload file or the whole request is too large.</td><td>Make the files smaller, or send fewer.</td></tr>
   <tr><td>HTTP 413 <code>images must be at most 25 MP each, 64 MP in all</code></td><td>An image or the sum of all images has too many pixels.</td><td>Make the images smaller. In the app, set fewer video frames.</td></tr>
   <tr><td>HTTP 400 <code>model must be one of ['8B', '4B']</code></td><td>The <code>model</code> field is not a known key.</td><td>Send <code>8B</code> or <code>4B</code>.</td></tr>
@@ -719,8 +719,8 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td>HTTP 400 <code>bad times: …</code></td><td><code>times</code> is not a JSON list of numbers.</td><td>Correct the JSON.</td></tr>
   <tr><td>HTTP 400 <code>bad points: a point refers to image 1, but there are 1</code></td><td>A point has an <code>mm_ix</code> with no image.</td><td>Count <code>mm_ix</code> from 0. Send that image.</td></tr>
   <tr><td>The first request to a model takes much longer</td><td>The server loads that model on its first use. Without the weights in the cache, it downloads them first.</td><td>Wait. Examine the server log for <code>loaded in &lt;N&gt;s</code>. To download before use, see <a href="#install-spark3">4.1</a>.</td></tr>
-  <tr><td>Status <code>Choose at most 5 images.</code></td><td>More than 5 images were selected.</td><td>Select 1 to 5 images.</td></tr>
-  <tr><td>Status <code>Upload 2 to 5 images first.</code></td><td>"Multi-view point" needs 2 images or more, and not a video.</td><td>Upload 2 to 5 images together.</td></tr>
+  <tr><td>Status <code>Choose at most 7 images.</code></td><td>More than 7 images were selected.</td><td>Select 1 to 7 images.</td></tr>
+  <tr><td>Status <code>Upload 2 to 7 images first.</code></td><td>"Multi-view point" needs 2 images or more, and not a video.</td><td>Upload 2 to 7 images together.</td></tr>
   <tr><td>Status <code>The browser cannot play this video.</code></td><td>The browser has no decoder for the video file.</td><td>Convert the video to MP4 with H.264.</td></tr>
   <tr><td>No result shows after a video or multi-view task</td><td>The result is on a different frame or image.</td><td>Read the frame or image numbers in the answer box. Select one in the view list.</td></tr>
   <tr><td>A point has no distance label</td><td>The model gave no depth for it, and the depth surface does not exist or the point is not on image 1.</td><td>Run "Detect depth", or use "Depth of object".</td></tr>
@@ -743,16 +743,16 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <h2 id="limitations">9. Limitations</h2>
 <ul>
   <li>Multi-turn chat is not built. Each request is one question.</li>
-  <li>Only image 1 has a 3D scene. Results on images 2 to 5 and on video frames are 2D overlays only. A known FoV applies to image 1 only.</li>
+  <li>Only image 1 has a 3D scene. Results on images 2 to 7 and on video frames are 2D overlays only. A known FoV applies to image 1 only.</li>
   <li>For a video, the model gives no masks. A request cannot have a video and images together.</li>
-  <li>The app sends at most 5 images, as in the multi-image example from Ai2. More images were not tested.</li>
+  <li>The app sends at most 7 images, covering one reference and six target views.</li>
   <li>The browser must be able to play the video file. The server does not decode video files.</li>
   <li>Video was tested with 2 and 8 frames only. Longer videos (up to the 128-frame limit) were not tested.</li>
   <li>The 4B model, multi-view and video were tested on spark3 (CUDA) only, not on MPS.</li>
   <li>A distance label is a depth along the camera axis. A label with <code>~</code> is an interpolation between depth samples, not a model answer for that point.</li>
-  <li>Trajectory is unverified. The model card gives no trajectory prompt. Six phrasings returned single points, not an ordered trace.</li>
-  <li>The app shows the DoPoints motion codes raw. The technical report (page 51) gives their meaning: a flag, then a unit motion (dx, dy, dz). The app does not draw the motion.</li>
-  <li>The depth surface comes from at most 32×32 = 1024 depth samples. It does not show fine detail.</li>
+  <li>Trajectory predictions can miss the destination. The app checks clicked endpoints and reports unusable answers.</li>
+  <li>The app shows the DoPoints motion codes raw. The technical report (page 51) gives their meaning: a flag, then a unit motion (dx, dy, dz). The app numbers each anchor and draws valid motion vectors in the 3D scene.</li>
+  <li>The depth surface comes from at most 32×32 = 1024 depth samples. Cells with missing or invalid depth remain holes.</li>
   <li>The chunks give depths that differ from one large conversation (median 5 to 12 %, see <a href="#res-batch">7.4</a>). This project does not know which is nearer to the truth.</li>
   <li>The server runs one request at a time on one GPU. It does not use more than one GPU.</li>
   <li>The 3D box axes assume that <code>size[i]</code> runs along rotation column <code>i</code> (Omni3D convention). This is marked as a shortcut in <code>app.js</code>.</li>

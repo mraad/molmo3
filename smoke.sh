@@ -51,8 +51,8 @@ bad 'model=16B'
 bad 'points=[{"x_norm":0.5,"y_norm":0.5,"mm_ix":1}]'  # only one image was sent
 bad 'times=[0,0.5]'                                    # two times for one frame
 bad 'times=soon'
-SIX=(); for _ in 1 2 3 4 5 6; do SIX+=(-F "image=@$IMG"); done
-expect 400 "${SIX[@]}"                                  # more than 5 images
+EIGHT=(); for _ in 1 2 3 4 5 6 7 8; do EIGHT+=(-F "image=@$IMG"); done
+expect 400 "${EIGHT[@]}"                                  # more than 7 images
 BIG=$(mktemp "$OUT/.big.XXXXXX")                        # a PNG header that claims 6000x6000 px (36 MP)
 python3 - "$BIG" <<'PNG'
 import struct, sys, zlib
@@ -63,6 +63,8 @@ expect 413 -F "image=@$BIG;type=image/png"; rm -f "$BIG"  # refused from the hea
 # Rectified stereo pair: a point of the left image is on the same row of the right image, and not further right.
 IMG=test-images/sk_motorcycle_left.png; RIGHT=(-F image=@test-images/sk_motorcycle_right.png)
 run multiview "Track this point from Image 1 through all 2 images: {points}" '[{"x_norm":0.725,"y_norm":0.31,"mm_ix":0}]' 128 "${RIGHT[@]}"
+pair=("${RIGHT[@]}" -F "image=@$IMG")
+run multiview7 "Track this point from Image 1 through all 7 images: {points}" '[{"x_norm":0.725,"y_norm":0.31,"mm_ix":0}]' 256 "${pair[@]}" "${pair[@]}" "${pair[@]}"
 run video "Track the motorcycle." "" 256 "${RIGHT[@]}" --form-string 'times=[0,0.5]'  # the pair as two video frames
 python3 - "$OUT" <<'PY'
 import json, sys
@@ -72,6 +74,8 @@ assert g and len(g[0]["coordinates"]) >= 48, "depth grid returned too few points
 assert any(e["type"] == "dopoints" for e in els("dopoints")), "no dopoints decoded"
 right = [c for e in els("multiview") if e["type"] == "points" for c in e["coordinates"] if c["mm_ix"] == 1]
 assert right and abs(right[0]["y_norm"] - 0.31) < 0.03 and right[0]["x_norm"] < 0.725 + 0.01, f"multi-view point not on the epipolar row: {right}"
+seven = json.load(open(f"{sys.argv[1]}/multiview7.json"))
+assert all(f"Image {i}:" in seven["text"] for i in range(1, 8)), seven["text"]
 track = [c for e in els("video") if e["type"] in ("video_tracks", "video_points") for c in e["coordinates"]]
 assert track and all(c["time"] in (0, 0.5) for c in track), f"no video points at the frame times: {track}"
 print("depth grid points:", len(g[0]["coordinates"]), "| dopoints ok | multi-view x", round(right[0]["x_norm"], 3), "| video points:", len(track))

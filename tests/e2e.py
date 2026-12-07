@@ -56,16 +56,16 @@ with sync_playwright() as p:
         pg.set_input_files("#file", list(paths))
         pg.wait_for_function("document.getElementById('status').textContent.includes('loaded')")
 
-    pg.set_input_files("#file", sorted(glob.glob(os.path.join(IMAGES, "coco_*.jpg")))[:6])  # one more than the limit
+    pg.set_input_files("#file", sorted(glob.glob(os.path.join(IMAGES, "coco_*.jpg")))[:8])  # one more than the limit
     pg.wait_for_function(DONE, arg="never")
-    assert "at most 5" in pg.inner_text("#status"), "6 images were not refused"
+    assert "at most 7" in pg.inner_text("#status"), "8 images were not refused"
     upload(a.image)
 
     def click_at(u, v):  # a click on the preview at normalized image coordinates
         bb = pg.locator("#preview").bounding_box()
         pg.locator("#preview").click(position={"x": bb["width"] * u, "y": bb["height"] * v})
 
-    def run(task, query=None, done="Done", expect=None):
+    def run(task, query=None, done="Done", expect=None, screenshot=True):
         if task:
             pg.select_option("#task", task)
         if query:
@@ -78,7 +78,11 @@ with sync_playwright() as p:
         print(f"{task or 'depth':10s} {status} | {answer[:150]!r}")
         assert expect is None or re.search(expect, answer, re.M), f"{task}: {expect!r} not in {answer!r}"
         assert not task or pg.evaluate("app.state.doc.model") == a.model, "the answer is not from the selected model"
-        shot(task or "depth")
+        if task and pg.evaluate("app.state.doc.image_size != null"):
+            assert pg.evaluate("""app.state.doc.image_size.every((v,i) =>
+                v === [app.state.imgs[0].width, app.state.imgs[0].height][i])"""), "model and preview orientation differ"
+        if screenshot:
+            shot(task or "depth")
 
     def shot(name):
         pg.wait_for_timeout(800)
@@ -116,6 +120,53 @@ with sync_playwright() as p:
     run("dopoints", "put the spoon in the cup", expect=r"^dopoints .*: \d+ point")  # decoded element, not raw tags
     pg.click("#povBtn"); shot("camera-view")
 
+    assert all(label.startswith(f"Step {i}") for i, label in enumerate(pg.evaluate(LABELS), 1))
+    assert not pg.evaluate("app.state.overlays.some(o => o.kind === 'path')")
+
+    # An explicitly invalid grid cell leaves a hole even next to a valid sample.
+    point = {"x_norm": .25, "y_norm": .25}
+    invalid = {"x_norm": .75, "y_norm": .25}
+    def reply(elements):
+        pg.route("**/api/generate", lambda r: r.fulfill(json={
+            "multi_modal": elements, "text": "", "seconds": 0, "new_tokens": 0, "model": a.model}))
+    reply([{"type": "points_3d", "coordinates": [dict(point, depth=2), dict(invalid, depth=-1)]}])
+    pg.fill("#grid", "2")
+    run(None, done="Depth done", expect="1/4", screenshot=False)
+    assert pg.evaluate("[app.depthAt(.25,.25), app.depthAt(.75,.25)]") == [2, None]
+    assert pg.evaluate("""() => {
+      let mesh;
+      app.scene.traverse(o => { if (o.geometry?.type === 'PlaneGeometry' && o.geometry.parameters.widthSegments > 1) mesh = o.geometry });
+      const {widthSegments:w,heightSegments:h} = mesh.parameters;
+      return mesh.index.count === 6*w*h/4;
+    }""")
+    pg.unroute("**/api/generate")
+    reply([{"type": "dopoints", "motion_codes": codes, "coordinates": [point]}
+           for codes in [["1", "0"], ["1", "1", "0", "1", "0"]]])
+    run("dopoints", screenshot=False)
+    assert pg.evaluate(COUNT, "ArrowHelper") == 1
+    assert pg.evaluate("app.results.children.find(o=>o.type==='ArrowHelper').quaternion.x ** 2 + app.results.children.find(o=>o.type==='ArrowHelper').quaternion.z ** 2") > .99
+    pg.unroute("**/api/generate")
+
+    pg.click("#clearPts")
+    click_at(.682, .210); click_at(.480, .360)
+    run("trajectory", "move the tip of the spoon handle to the center of the coffee cup")
+    path = pg.evaluate("app.state.overlays.find(o => o.kind === 'path').pts")
+    raw_path = pg.evaluate("""() => {
+      const raw = JSON.parse(document.getElementById('raw').textContent);
+      const trace = raw.multi_modal.find(e => e.type === 'points' && e.ordered);
+      if (trace) return trace.coordinates.map(c => [c.x_norm, c.y_norm]);
+      return JSON.parse(raw.text.trim().replace(/^```(?:json)?\\s*|\\s*```$/gi, '')).map(p => p.map(x => x/1000));
+    }""")
+    assert path == raw_path, "displayed waypoints differ from the model output"
+    assert len(set(map(tuple, path))) >= 3
+    assert all(abs(x-y) < .05 for p, q in [(path[0], [.682,.210]), (path[-1], [.480,.360])] for x,y in zip(p,q))
+
+    reply([{"type": "points", "ordered": False, "coordinates": [point, invalid]}])
+    pg.click("#run"); pg.wait_for_function(DONE, arg="never")
+    assert "No moving trajectory" in pg.inner_text("#status")
+    assert not pg.evaluate("app.state.overlays.some(o => o.kind === 'path')")
+    pg.unroute("**/api/generate")
+
     # Multi-view: click the headlight in image 1 of the stereo pair; the model must find it in image 2.
     upload(os.path.join(IMAGES, "sk_motorcycle_left.png"), os.path.join(IMAGES, "sk_motorcycle_right.png"))
     click_at(.725, .31)
@@ -139,6 +190,39 @@ with sync_playwright() as p:
     pg.locator("#preview").click()  # a click on a video frame carries the time of that frame
     assert pg.evaluate("app.state.clicks[0].time === app.state.times[app.state.view] && app.state.view > 0"), "click without its frame time"
     run("videoCap", expect=r"\w+ \w+ \w+")  # a text answer about the clip
+    upload(os.path.join(IMAGES, "photoreal_toast.png"))
+    if pg.locator("#flat").is_hidden():
+        pg.click("#flatBtn")
+    run("dopoints", "place the bread in the toaster")
+    assert pg.locator("#answer strong").count() and pg.locator("#answer ol li").count() >= 2
+    assert "<dopoints" not in pg.inner_text("#answer")
+    assert pg.evaluate("""() => {
+      const dots = [...document.querySelectorAll('#answer .grounding')];
+      const canvas = document.getElementById('preview');
+      const ctx = canvas.getContext('2d');
+      return dots.length >= 2 && dots.every(dot => {
+        const point = app.state.overlays.find(o => o.label === dot.title);
+        if (!point) return false;
+        const rgb = ctx.getImageData(Math.floor(point.u * canvas.width), Math.floor(point.v * canvas.height), 1, 1).data;
+        return getComputedStyle(dot, '::before').backgroundColor === 'rgb(' + [...rgb].slice(0,3).join(', ') + ')';
+      });
+    }"""), "inline dot colors differ from the image pixels"
+    upload(os.path.join(IMAGES, "coco_000000039769.jpg"))
+    if pg.locator("#flat").is_hidden():
+        pg.click("#flatBtn")
+    run("point", "cats", screenshot=False)
+    assert pg.locator("#answer .grounding").all_text_contents() == ["cats"]
+    assert pg.evaluate("""() => {
+      const dot = document.querySelector('#answer .grounding');
+      const color = getComputedStyle(dot, '::before').backgroundColor;
+      const canvas = document.getElementById('preview'), ctx = canvas.getContext('2d');
+      const coords = app.state.doc.multi_modal.find(e => e.type === 'points').coordinates;
+      return coords.length >= 2 && coords.every(c => {
+        const rgb = ctx.getImageData(Math.floor(c.x_norm * canvas.width), Math.floor(c.y_norm * canvas.height), 1, 1).data;
+        return color === 'rgb(' + [...rgb].slice(0, 3).join(', ') + ')';
+      });
+    }"""), "cats label and image dots differ"
+    shot("cats-points")
     b.close()
 
 assert not errs, errs

@@ -1,7 +1,7 @@
 # Molmo3 (8B / 4B) local server + Three.js 3D explorer
 
 Runs [allenai/Molmo3-8B](https://huggingface.co/allenai/Molmo3-8B) and [allenai/Molmo3-4B](https://huggingface.co/allenai/Molmo3-4B)
-locally and shows their 2D/3D outputs in a Three.js scene. Input: one image, 2–5 images of one scene (multi-view), or one video.
+locally and shows their 2D/3D outputs in a Three.js scene. Input: one image, 2–7 images of one scene (multi-view), or one video.
 Full documentation: `docs/index.html`. User guide with examples: `docs/USER_GUIDE.md`. Model background: the Ai2 blog post [Molmo 3](https://allenai.org/blog/molmo3).
 
 ## GPU node (spark3)
@@ -58,7 +58,7 @@ Optional `chunk` on `POST /api/generate`: split more points than this into equal
 
 `GET /api/progress`: `{"tokens", "max_new_tokens"}` of the running (or last) generation; it does not wait for the lock. The app uses it for the depth progress bar (12 tokens per depth point).
 
-`POST /api/generate` (multipart): `image` (repeat it for 1–5 images, in order), `prompt`, optional `model` (`8B` or `4B`),
+`POST /api/generate` (multipart): `image` (repeat it for 1–7 images, in order), `prompt`, optional `model` (`8B` or `4B`),
 optional `points` (JSON list of `{x_norm, y_norm, mm_ix?, time?}`, rendered as a point tag at `{points}` in the prompt;
 `mm_ix` is the image index from 0, `time` the video time in seconds), optional `times` (JSON list of seconds: the images
 are then the frames of one video, same size, at most 128), optional `hfov`/`vfov` (degrees, the camera of the first
@@ -72,12 +72,13 @@ also has `mask_png` (data URLs). The server decodes `<dopoints>` tags into `dopo
 
 - Upload an image. Pick a task (caption, QA, point, count, segment, object depth, object normals, 3D boxes,
   camera FoV, depth/normals at clicked points, affordance, DoPoints, spatial QA). The prompt is editable.
-- **Trajectory is unverified.** The card publishes no trajectory prompt, and the 6 phrasings tried returned single
-  points, not an ordered `trace`. DoPoints steps are drawn as a path instead. DoPoints motion codes are shown raw;
-  the tech report (p. 51) documents them as a flag and a unit motion (dx, dy, dz).
+- **Trajectory.** Describe the action on one image. Optionally click its start and destination. The app preserves the returned waypoint order, checks clicked endpoints, and reports unusable model answers in the status line.
+- **DoPoints.** Numbered anchors identify each step. A magenta 3D arrow shows a valid predicted motion direction.
+- **Depth.** Grid cells with invalid or missing depth remain holes in the surface and have no estimated distance.
 - **Model.** The "Model" list picks 8B or 4B per request; the status line names the model that answered. Switching
   resets nothing (FoV, depth and the last answer stay), so run "Detect depth" again to get the other model's depth.
-- **Several views.** Choose 2–5 images together. A view list appears above the preview. Image 1 owns the 3D scene,
+- **Seven-view accuracy.** Both checkpoints accepted seven images on spark3. On repeated or similar views, a numbered answer line can point into a different image. The overlay follows the decoded image index.
+- **Several views.** Choose 2–7 images together. A view list appears above the preview. Image 1 owns the 3D scene,
   FoV and depth; the other images show in the 2D view only. "Multi-view point": click a point in image 1, and the model
   marks it in every image where it is visible (`Track this point from Image 1 through all {n} images: {points}`).
 - **Video.** Choose one video the browser can play. The browser samples it at 2 frames/s (up to the frame limit,

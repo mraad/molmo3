@@ -26,7 +26,7 @@ import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
-from PIL import Image
+from PIL import Image, ImageOps
 from transformers import AutoModelForImageTextToText, AutoProcessor
 from transformers.generation.streamers import BaseStreamer
 
@@ -37,7 +37,7 @@ MODELS = {
 }
 # A request with `chunk` splits its points into at most MAX_CHUNKS conversations, generated as one batch.
 MAX_CHUNKS = 32
-MAX_IMAGES, MAX_FRAMES = 5, 128  # Ai2's multi-image example stops at 5; the processor's video limit is 128
+MAX_IMAGES, MAX_FRAMES = 7, 128  # reference image and six target views
 # Memory budget per request, checked from file sizes and image headers before any pixels are decoded.
 # 64 MP is 128 app frames (640x480) or five 12 MP photos: ~190 MB as RGB, twice that while a video is stacked.
 # Each request keeps one decoded copy of its images (two for a video, while its frames are stacked).
@@ -95,7 +95,7 @@ class Progress(BaseStreamer):
 
 def rgb(im):
     """Decoded RGB pixels of a lazily opened image, without a copy when it already is RGB."""
-    im.load()
+    ImageOps.exif_transpose(im, in_place=True)  # Match the orientation used by browser image decoders.
     return im if im.mode == "RGB" else im.convert("RGB")
 
 
@@ -181,10 +181,10 @@ def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model
             stamps = [float(t) for t in json.loads(times)]
         except Exception as e:
             raise HTTPException(400, f"bad times: {e}")
-        if not (len(stamps) == len(opened) and all(np.isfinite(stamps)) and len({im.size for im in opened}) == 1):
+        if not (len(stamps) == len(opened) and all(np.isfinite(stamps))):
             raise HTTPException(400, f"a video needs 1..{MAX_FRAMES} frames of one size and one finite time per frame")
     kind = "video" if times else "image"
-    n_media, size0 = (len(opened) if kind == "image" else 1), opened[0].size  # N images, or one video
+    n_media = len(opened) if kind == "image" else 1  # N images, or one video
     intrinsics = None
     if hfov > 0 and vfov > 0:  # the known FoV belongs to the first image (or the one video) only
         intrinsics = [(hfov, vfov)] + [None] * (n_media - 1)
@@ -192,10 +192,16 @@ def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model
     with lock:  # decode pixels here too, so only one request at a time holds decoded frames
         try:
             if kind == "video":
-                video = {"frames": np.stack([frame(im) for im in opened]), "timestamps": np.array(stamps)}
+                frames = [frame(im) for im in opened]
+                if len({a.shape for a in frames}) != 1:
+                    raise ValueError("video frames must have the same displayed size")
+                size0 = frames[0].shape[1::-1]
+                video = {"frames": np.stack(frames), "timestamps": np.array(stamps)}
+                del frames
                 media, sent = {"video": video}, {"videos": [video]}
             else:
                 imgs = [rgb(im) for im in opened]
+                size0 = imgs[0].size
                 media, sent = {"images": imgs}, {"images": imgs}
         except Exception as e:  # e.g. a truncated file whose header was fine
             raise HTTPException(400, f"not an image: {e}")
