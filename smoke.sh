@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke test against a running server: 11 API cases on sk_coffee.png, a multi-view and a video case on the
-# stereo pair, and 6 bad requests. MODEL=4B ./smoke.sh tests the other model. JSON saved to results/ (8B) or results/$MODEL/.
+# stereo pair, and 7 bad requests. MODEL=4B ./smoke.sh tests the other model. JSON saved to results/ (8B) or results/$MODEL/.
 set -euo pipefail
 URL=${URL:-http://127.0.0.1:8000/api/generate}
 MODEL=${MODEL:-8B}
@@ -40,6 +40,13 @@ run depthgrid "What is the depth of {points}?" "$GRID" 1600
 curl -sf "${URL%/generate}/progress" | python3 -c '
 import json, sys; p = json.load(sys.stdin); d = json.load(open(sys.argv[1]))
 assert p == {"tokens": d["new_tokens"], "max_new_tokens": 1600}, p' "$OUT/depthgrid.json" || { echo "progress count does not match the depth grid answer"; exit 1; }
+# 12x12 in one request returned no depths on a photo; chunks of 36 points run as one batch of 4.
+GRID12=$(python3 -c "import json; print(json.dumps([{'x_norm': (i + .5) / 12, 'y_norm': (j + .5) / 12} for j in range(12) for i in range(12)]))")
+run depthgrid12 "What is the depth of {points}?" "$GRID12" 928 --form-string chunk=36
+python3 -c '
+import json, sys; d = json.load(open(sys.argv[1])); c = [x for e in d["multi_modal"] if e["type"] == "points_3d" for x in e["coordinates"] if x["depth"] > 0]
+assert d["chunks"] == 4 and len(c) >= 108, (d["chunks"], len(c))' "$OUT/depthgrid12.json" || { echo "chunked 12x12 grid: too few depths"; exit 1; }
+bad 'chunk=-1'
 bad 'model=16B'
 bad 'points=[{"x_norm":0.5,"y_norm":0.5,"mm_ix":1}]'  # only one image was sent
 bad 'times=[0,0.5]'                                    # two times for one frame

@@ -28,6 +28,8 @@ const PRESETS = {
   track:      ['Video: track', 'Track the {q}.'],
 };
 const MAX_IMAGES = 5;  // the server's limit
+// Depth points per batched chunk: one request with 144 points returned no depths on a 10 MP photo; 36 per chunk worked.
+const DEPTH_CHUNK = 36;
 
 const state = {
   files: [], imgs: [],  // what the server gets (images, or the JPEG frames of a video) and the same as bitmaps to draw
@@ -116,13 +118,14 @@ $('depth').onclick = () => detectDepth();
 
 // ---------- server ----------
 // `firstOnly`: send image 1 alone (the first frame of a video, as an image). The 3D scene and the depth belong to it.
-async function callModel(prompt, { points, maxTokens = 512, firstOnly, model = $('model').value } = {}) {
+async function callModel(prompt, { points, maxTokens = 512, firstOnly, model = $('model').value, chunk } = {}) {
   if (!state.files.length) throw fail('Upload an image first.');
   const fd = new FormData();
   for (const f of firstOnly ? state.files.slice(0, 1) : state.files) fd.append('image', f);
   if (state.times && !firstOnly) fd.append('times', JSON.stringify(state.times));
   fd.append('model', model); fd.append('prompt', prompt); fd.append('max_new_tokens', maxTokens);
   if (points?.length) fd.append('points', JSON.stringify(points));
+  if (chunk) fd.append('chunk', chunk);
   if (state.fovKnown) { fd.append('hfov', state.hfov); fd.append('vfov', state.vfov); }
   const res = await fetch('/api/generate', { method: 'POST', body: fd });
   if (!res.ok) throw Object.assign(new Error(`${res.status}: ${await res.text()}`), { user: res.status < 500 });  // 4xx: the request, 5xx: the server
@@ -179,13 +182,13 @@ function detectDepth() {
     }
     const grid = [];
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) grid.push({ x_norm: (i + 0.5) / n, y_norm: (j + 0.5) / n });
-    const maxTokens = 64 + n * n * 24;
-    const poll = setInterval(() => showProgress(bar, maxTokens, n * n), 500);
-    const doc = await callModel(PRESETS.depthPts[1], { points: grid, maxTokens, firstOnly: true, model })
+    const per = Math.ceil(grid.length / Math.ceil(grid.length / DEPTH_CHUNK));  // points in the largest chunk (the server splits equally)
+    const maxTokens = 64 + per * 24;
+    const poll = setInterval(() => showProgress(bar, maxTokens, per, n * n), 500);
+    const doc = await callModel(PRESETS.depthPts[1], { points: grid, maxTokens, firstOnly: true, model, chunk: DEPTH_CHUNK })
       .finally(() => clearInterval(poll));
     // Points come back sorted by position, not input order, so use the returned coordinates as-is.
-    const el = (doc.multi_modal || []).find((e) => e.type === 'points_3d');
-    const depth = (el?.coordinates || []).filter((c) => c.depth > 0).map((c) => ({ u: c.x_norm, v: c.y_norm, d: c.depth }));
+    const depth = (doc.multi_modal || []).filter((e) => e.type === 'points_3d').flatMap((e) => e.coordinates).filter((c) => c.depth > 0).map((c) => ({ u: c.x_norm, v: c.y_norm, d: c.depth }));
     if (!depth.length) throw fail('No depth samples returned. See Raw JSON. The previous depth is kept.');
     state.depth = depth;
     rebuildScene(); setPOV();
@@ -196,12 +199,13 @@ function detectDepth() {
   }).finally(() => { bar.hidden = true; });
 }
 
-// Depth grid progress from the server's token count: each depth point takes 12 tokens (64 points: 768 tokens, 8B and 4B).
-async function showProgress(bar, maxTokens, points) {
+// Depth grid progress from the server's step count: each depth point takes 12 tokens (64 points: 768 tokens, 8B and 4B).
+// The chunks run as one batch, so the steps of one chunk (`per` points) give the fraction of the whole grid.
+async function showProgress(bar, maxTokens, per, points) {
   const p = await fetch('/api/progress').then((r) => r.json()).catch(() => null);
   if (p?.max_new_tokens !== maxTokens) return;  // another request, or the grid has not started yet
-  const done = Math.min(points, Math.floor(p.tokens / 12));
-  bar.value = done / points;
+  const f = Math.min(1, p.tokens / 12 / per), done = Math.floor(f * points);
+  bar.value = f;
   if (!bar.hidden) status(`Detecting depth: ${done} of ${points} points…`);
 }
 

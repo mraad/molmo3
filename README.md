@@ -54,6 +54,8 @@ On the AWS nodes `gc1`/`gc6` (x86_64, RTX PRO 6000) start the server with `env -
 
 ## API
 
+Optional `chunk` on `POST /api/generate`: split more points than this into equal chunks (at most 32) and run them as one batch; the answer merges them and has `chunks`. The app sends depth grids (2 to 32) with `chunk=36`: 144 points in one conversation returned no depths on a photo.
+
 `GET /api/progress`: `{"tokens", "max_new_tokens"}` of the running (or last) generation; it does not wait for the lock. The app uses it for the depth progress bar (12 tokens per depth point).
 
 `POST /api/generate` (multipart): `image` (repeat it for 1–5 images, in order), `prompt`, optional `model` (`8B` or `4B`),
