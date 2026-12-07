@@ -50,6 +50,8 @@ names it (under the global lock) and stays loaded. `MODELS` in `server.py` pins 
 
 ## API
 
+`GET /api/progress`: `{"tokens", "max_new_tokens"}` of the running (or last) generation; it does not wait for the lock. The app uses it for the depth progress bar (12 tokens per depth point).
+
 `POST /api/generate` (multipart): `image` (repeat it for 1–5 images, in order), `prompt`, optional `model` (`8B` or `4B`),
 optional `points` (JSON list of `{x_norm, y_norm, mm_ix?, time?}`, rendered as a point tag at `{points}` in the prompt;
 `mm_ix` is the image index from 0, `time` the video time in seconds), optional `times` (JSON list of seconds: the images

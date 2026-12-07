@@ -37,6 +37,9 @@ run box3d    "Find the 3D boxes for cup."
 run afford   "Point to where I should grasp the cup."
 run dopoints "Give step-by-step instructions, with points, to put the spoon in the cup." "" 400
 run depthgrid "What is the depth of {points}?" "$GRID" 1600
+curl -sf "${URL%/generate}/progress" | python3 -c '
+import json, sys; p = json.load(sys.stdin); d = json.load(open(sys.argv[1]))
+assert p == {"tokens": d["new_tokens"], "max_new_tokens": 1600}, p' "$OUT/depthgrid.json" || { echo "progress count does not match the depth grid answer"; exit 1; }
 bad 'model=16B'
 bad 'points=[{"x_norm":0.5,"y_norm":0.5,"mm_ix":1}]'  # only one image was sent
 bad 'times=[0,0.5]'                                    # two times for one frame

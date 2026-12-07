@@ -49,7 +49,7 @@
 The input is one image, 2 to 5 images of one scene, or one video.
 It has two parts:</p>
 <ul>
-  <li>The <strong>server</strong> (<code>server.py</code>). It loads the model and answers one HTTP endpoint.</li>
+  <li>The <strong>server</strong> (<code>server.py</code>). It loads the model and answers two HTTP endpoints: one for the model, one for the progress of a generation.</li>
   <li>The <strong>app</strong> (<code>static/</code>). It is a browser page that uses Three.js. It shows the 2D and 3D results around the model camera.</li>
 </ul>
 <p>Molmo3 gives text, and also <strong>grounded</strong> results. A grounded result is tied to pixels in the image: points, masks, depth, surface normals, and 3D boxes.
@@ -154,7 +154,8 @@ The five playback IDs were checked on 2026-12-07: each one is in the post, and e
 
 <h3 id="arch-server">2.1 Server</h3>
 <ul>
-  <li>The server has one endpoint, <code>POST /api/generate</code>. The prompt alone selects the task.</li>
+  <li>The server has one model endpoint, <code>POST /api/generate</code>. The prompt alone selects the task.</li>
+  <li>A second endpoint, <code>GET /api/progress</code>, gives the number of new tokens of the running generation (or of the last one) and its <code>max_new_tokens</code>. A token counter that the server gives to <code>generate</code> (a transformers streamer) counts the tokens. This endpoint does not wait for the lock.</li>
   <li>The table <code>MODELS</code> in <code>server.py</code> maps the keys <code>8B</code> and <code>4B</code> to a model repo and a pinned commit (see <a href="#model">1.1</a>). A request names a key, never a repo.</li>
   <li>The server loads the <code>--model</code> key at startup. It loads the other model on the first request that names it. A loaded model stays in memory.</li>
   <li>Each model has its own processor. The server decodes an answer only with the processor of the model that made it.</li>
@@ -203,6 +204,7 @@ The app interpolates the depth samples with inverse distance weighting (weight 1
 The model returns points sorted by position, not in input order. The app uses the returned coordinates as they are.</p>
 <p>Once an FoV is known, the app keeps it for the whole image. The model gives different FoVs for different tasks.
 The app appends the known FoV to the 3D box prompt, for example <code>Find the 3D boxes for cup, vfov=26.48 and hfov=38.93.</code></p>
+<p>Depth progress: while the depth grid request runs, <code>showProgress</code> reads <code>GET /api/progress</code> each 0.5 s. One depth point takes 12 tokens (64 points gave 768 tokens with 8B and with 4B). Thus the bar shows tokens / 12 points of N². The app uses a count only if its <code>max_new_tokens</code> is the one of its own grid request (64 + 24·N²). During the FoV request, the bar moves without a value.</p>
 <p>Rendering is on demand. No frame loop runs. The <code>#preview</code> canvas is also the texture of the image plane and the depth surface. The app sends the texture to the GPU only while the 3D scene shows. While the 2D view shows, it copies the preview canvas into the 2D view.</p>
 <p>One rule, <code>in3d</code>, decides which view has a 3D scene: image 1 of an image upload. The distance labels and the 3D placement use this rule.</p>
 <p>Error messages for the user (for example a refused upload, or an HTTP 4xx answer) show in the status line in red. The app writes only unexpected errors to the browser console.</p>
@@ -323,12 +325,19 @@ loaded in &lt;N&gt;s</code></pre>
   <li>Upload an image. The status shows <code>W×H loaded.</code></li>
   <li>Select the model: <code>8B</code> or <code>4B</code>. The first request to a model that is not loaded takes longer.</li>
   <li>Set the depth grid N. Use a small N first. On spark3, each point takes about 1.1 s with 8B and 0.7 s with 4B.</li>
-  <li>Click "Detect depth". The status shows <code>Depth done in …s.</code> The answer box shows the FoV and the depth range.</li>
+  <li>Click "Detect depth". A progress bar shows below the status.</li>
+  <li>Wait. While the model calculates the grid, the status shows <code>Detecting depth: K of N² points…</code> and the bar fills (Figure 2a).</li>
+  <li>Make sure that the status shows <code>Depth done in …s.</code> The bar disappears. The answer box shows the FoV and the depth range.</li>
   <li>Select a task.</li>
   <li>Type the object or the question.</li>
   <li>Examine the prompt. You can edit it.</li>
   <li>Click "Run task". The status shows <code>Done in …s (8B, … tokens).</code> It names the model that gave the answer.</li>
 </ol>
+
+<figure>
+<img src="images/depth-progress.jpg" width="370" style="max-width:100%;height:auto" alt="Sidebar during Detect depth with a 6 by 6 grid: the status reads Detecting depth: 17 of 36 points, and a blue progress bar below it is about half full.">
+<figcaption>Figure 2a. "Detect depth" with a 6×6 grid on spark3 (8B), about half done.</figcaption>
+</figure>
 
 <figure>
 <img src="images/depth.jpg" width="600" style="max-width:100%;height:auto" alt="App in camera view after Detect depth on the coffee image. Green dots mark the 6 by 6 depth samples. A red sphere marks the spoon point, with the label ~0.61 m.">
@@ -512,6 +521,11 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   --form-string "prompt=Track the motorcycle." \
   http://127.0.0.1:8000/api/generate</code></pre>
 
+<p>Progress of the running generation. The app reads it during "Detect depth":</p>
+<pre><code>$ curl -s http://127.0.0.1:8000/api/progress
+{"tokens": 204, "max_new_tokens": 928}</code></pre>
+<p>The example values show a 6×6 grid (64 + 24·36 = 928) at 17 of 36 points (204 tokens).</p>
+
 <h3 id="use-tests">6.8 Run the tests</h3>
 <p>There is no build, lint or unit-test step. Each test needs the real model and a running server.</p>
 <ol>
@@ -527,6 +541,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <p><code>smoke.sh</code> sends its requests to the URL in the environment variable <code>URL</code> (default <code>http://127.0.0.1:8000/api/generate</code>). The environment variable <code>MODEL</code> selects the model key (default <code>8B</code>).</p>
 <p><code>smoke.sh</code> checks these conditions:</p>
 <ul>
+  <li>After the depth grid, <code>GET /api/progress</code> gives the token count of that answer (<code>new_tokens</code>) and its <code>max_new_tokens</code>.</li>
   <li>Each answer names the model that was requested.</li>
   <li>The depth grid gives at least 48 of 64 points. The DoPoints answer has a <code>dopoints</code> element.</li>
   <li>The server gives HTTP 400 for an unknown model key, a point with an <code>mm_ix</code> that has no image, two times for one frame, <code>times</code> that is not JSON, and 6 images.</li>
@@ -537,6 +552,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 </ul>
 <p><code>tests/e2e.py</code> checks these conditions:</p>
 <ul>
+  <li>The depth progress bar fills to at least 0.5 while "Detect depth" runs, and it disappears at the end.</li>
   <li>A point found before "Detect depth" moves onto the depth surface after it (error below 1e-6 m).</li>
   <li>The 3D box center reprojects onto the model's <code>center_2d_norm</code> (error below 0.02 in each axis).</li>
   <li>The 2D view opens and shows the 12 projected box edges.</li>
