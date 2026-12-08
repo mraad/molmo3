@@ -2,7 +2,7 @@
 
 Runs [allenai/Molmo3-8B](https://huggingface.co/allenai/Molmo3-8B) and [allenai/Molmo3-4B](https://huggingface.co/allenai/Molmo3-4B)
 locally and shows their 2D/3D outputs in a Three.js scene. Input: one image, 2–7 images of one scene (multi-view), or one video.
-Full documentation: `docs/index.html`. User guide with examples: `docs/USER_GUIDE.md`. Model background: the Ai2 blog post [Molmo 3](https://allenai.org/blog/molmo3).
+Full documentation: `docs/index.html`. [User guide with examples](docs/USER_GUIDE.md). [Check toaster instructions on a phone photo](docs/PHONE_PHOTO.md). Model background: the Ai2 blog post [Molmo 3](https://allenai.org/blog/molmo3).
 
 ## GPU node (spark3)
 
@@ -26,7 +26,7 @@ Either. The server picks CUDA, then Apple MPS, then CPU. On an M4 Max (128 GB) i
 (about 17 GB of weights in memory; the fp32 download is 35 GB). Short grounding answers take 2–8 s; a
 caption takes about 13 s; one depth pass over an 8×8 grid takes about 67 s (≈12 tokens per point).
 4B is about 10 GB in bf16 (19.5 GB download) and took 0.6–0.7 of the 8B time on spark3. With both loaded: about 27 GB.
-4B, multi-view and video were tested on spark3 (CUDA) only.
+Both checkpoints passed the multi-view and video smoke tests on spark3 and gc6 with CUDA.
 
 Versions matter. `server.py` pins `transformers==5.5.3` and `torch 2.11` (the versions the card tested).
 With transformers 5.26 the model loads but every answer decodes as `< 9 9 9 ...`, on MPS and CPU alike.
@@ -38,7 +38,7 @@ break transformers 5.5.3 at import.
 ```bash
 ./server.py                 # uv installs the pinned deps; first run downloads the weights
 open http://127.0.0.1:8000  # the app
-./smoke.sh                  # 11 single-image cases, 4 bad requests, multi-view, video -> results/*.json
+./smoke.sh                  # single-image cases, rejected requests, multi-view, video -> results/*.json
 tests/e2e.py                # drives the app in headless Chrome, asserts results, saves results/shots/
 MODEL=4B ./smoke.sh; tests/e2e.py --model 4B   # the same on 4B -> results/4B/
 ```
@@ -89,7 +89,7 @@ also has `mask_png` (data URLs). The server decodes `<dopoints>` tags into `dopo
   (`0.95 m`), the z of a 3D box center, or else an estimate from the depth surface (`~0.61 m`, image 1 only).
   It is depth along the camera axis, not the straight-line distance.
 - **Detect depth.** Molmo3 gives metric depth at points, not as a dense map. The app asks for the camera FoV,
-  then for the depth at an N×N grid (2–12, about 1 s per point). It interpolates the samples into a textured surface.
+  then for the depth at an N×N grid (2–32; generation time depends on the GPU and batch size). It interpolates the samples into a textured surface.
 - **Scene.** It shows the camera at the origin, the frustum from the FoV, the image plane inside the frustum,
   a yellow ray from the camera to each grounded point, normal arrows, 3D boxes, and paths.
   Masks are drawn on the texture.

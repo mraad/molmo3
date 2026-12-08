@@ -1,6 +1,8 @@
 # Test images
 
-All downloaded from stable public URLs. The captions are Molmo3-8B's own one-sentence descriptions.
+## User photograph
+
+The user took [this kitchen photograph](toast_bread_jam_wine.jpeg) and supplied it for testing. The original JPEG stores 2016×1512 pixels with EXIF orientation 6. The browser and model should both see the toaster and bread upright at 1512×2016.
 
 ## scikit-image sample data (BSD-3 repo; image licenses in `skimage/data/README.txt`)
 
