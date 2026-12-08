@@ -16,7 +16,7 @@
 `--model` is loaded at startup; the other one loads on the first request that names it.
 Device: CUDA if present, else Apple MPS, else CPU.
 """
-import argparse, base64, io, json, os, re, threading, time
+import argparse, base64, io, json, os, re, threading, time, urllib.error, urllib.request
 
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")  # CPU fallback for any op MPS lacks
 
@@ -49,6 +49,7 @@ ap.add_argument("--model", choices=list(MODELS), default="8B", help="loaded at s
 ap.add_argument("--host", default="127.0.0.1")
 ap.add_argument("--port", type=int, default=8000)
 ap.add_argument("--max-crops", type=int, default=8, help="card: 8 default, 24 used in official evals")
+ap.add_argument("--moge-url", default="http://127.0.0.1:8001", help="moge_server.py, for /api/dense_depth")
 args = ap.parse_args()
 
 device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
@@ -244,6 +245,23 @@ def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model
 def get_progress():
     """New tokens of the running generation (or of the last one), and its max_new_tokens."""
     return progress
+
+
+@app.post("/api/dense_depth")
+def dense_depth(image: UploadFile = File(...), hfov: float = Form(0)):
+    """Forward one image to moge_server.py (its own process and pins): dense metric depth, float16, 0 = no depth."""
+    data = image.file.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise HTTPException(413, f"files must be at most {MAX_FILE_BYTES >> 20} MB each")
+    req = urllib.request.Request(f"{args.moge_url}/depth?hfov={hfov:g}", data=data, method="POST",
+                                 headers={"Content-Type": "application/octet-stream"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return Response(r.read(), media_type="application/json")
+    except urllib.error.HTTPError as e:
+        raise HTTPException(e.code, e.read().decode(errors="replace"))
+    except OSError as e:  # the sidecar is optional: 200, so the browser logs no error and the app falls back to IDW
+        return {"error": f"dense depth server not reachable at {args.moge_url} ({e.__class__.__name__})"}
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"), html=True))

@@ -1,0 +1,98 @@
+{
+ "indoor": {
+  "n": 50,
+  "frames_without_score": 0,
+  "idw": {
+   "abs_rel": 0.218,
+   "delta1": 0.714,
+   "fail_rate": 0.2,
+   "median_abs_log_scale": 0.138
+  },
+  "moge": {
+   "abs_rel": 0.221,
+   "delta1": 0.485,
+   "fail_rate": 0.52,
+   "median_abs_log_scale": 0.224
+  },
+  "moge_s": {
+   "abs_rel": 0.186,
+   "delta1": 0.776,
+   "fail_rate": 0.2,
+   "median_abs_log_scale": 0.118
+  },
+  "oracle": {
+   "abs_rel": 0.069,
+   "delta1": 0.941,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.0
+  },
+  "molmo_points_abs_rel_median": 0.115,
+  "moge_points_abs_rel_median": 0.208,
+  "molmo_point_coverage": 1.0,
+  "molmo_seconds_mean": 10.8
+ },
+ "outdoor": {
+  "n": 50,
+  "frames_without_score": 0,
+  "idw": {
+   "abs_rel": 0.785,
+   "delta1": 0.504,
+   "fail_rate": 0.44,
+   "median_abs_log_scale": 0.207
+  },
+  "moge": {
+   "abs_rel": 0.371,
+   "delta1": 0.57,
+   "fail_rate": 0.44,
+   "median_abs_log_scale": 0.187
+  },
+  "moge_s": {
+   "abs_rel": 0.642,
+   "delta1": 0.576,
+   "fail_rate": 0.4,
+   "median_abs_log_scale": 0.198
+  },
+  "oracle": {
+   "abs_rel": 0.303,
+   "delta1": 0.741,
+   "fail_rate": 0.22,
+   "median_abs_log_scale": 0.0
+  },
+  "molmo_points_abs_rel_median": 0.17,
+  "moge_points_abs_rel_median": 0.188,
+  "molmo_point_coverage": 0.971,
+  "molmo_seconds_mean": 11.12
+ },
+ "all": {
+  "n": 100,
+  "frames_without_score": 0,
+  "idw": {
+   "abs_rel": 0.501,
+   "delta1": 0.609,
+   "fail_rate": 0.32,
+   "median_abs_log_scale": 0.167
+  },
+  "moge": {
+   "abs_rel": 0.296,
+   "delta1": 0.527,
+   "fail_rate": 0.48,
+   "median_abs_log_scale": 0.205
+  },
+  "moge_s": {
+   "abs_rel": 0.414,
+   "delta1": 0.676,
+   "fail_rate": 0.3,
+   "median_abs_log_scale": 0.144
+  },
+  "oracle": {
+   "abs_rel": 0.186,
+   "delta1": 0.841,
+   "fail_rate": 0.11,
+   "median_abs_log_scale": 0.0
+  },
+  "molmo_points_abs_rel_median": 0.146,
+  "moge_points_abs_rel_median": 0.196,
+  "molmo_point_coverage": 0.985,
+  "molmo_seconds_mean": 10.96
+ }
+}

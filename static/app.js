@@ -39,6 +39,7 @@ const state = {
   hfov: 60, vfov: 45, fovKnown: false,  // degrees; reset per upload
   depth: [],          // valid metric depth samples at normalized image coordinates
   depthGrid: null,    // validity of each requested cell
+  dense: null,        // {w, h, map, s}: MoGe-3 L depth (moge_server.py) x s, s fitted to the Molmo3 samples; null = IDW only
   clicks: [],         // [{x_norm, y_norm, mm_ix | time}] user input points
   doc: null,          // last answer; rebuildScene re-places it whenever depth or FoV changes
   masks: [],          // tinted mask canvases for doc (decoded once, async); each has .view
@@ -82,7 +83,7 @@ $('file').onchange = () => $('file').files.length && busy('Loading', async () =>
   if (!video && fs.length > MAX_IMAGES) throw fail(`Choose at most ${MAX_IMAGES} images.`);
   const { files, imgs, times = null } = video ? await sampleVideo(fs[0]) : { files: fs, imgs: await Promise.all(fs.map((f) => createImageBitmap(f))) };
   const W = imgs[0].width, H = imgs[0].height;
-  Object.assign(state, { files, imgs, times, depth: [], depthGrid: null, clicks: [], doc: null, masks: [], fovKnown: false, hfov: 60 });
+  Object.assign(state, { files, imgs, times, depth: [], depthGrid: null, dense: null, clicks: [], doc: null, masks: [], fovKnown: false, hfov: 60 });
   state.vfov = 2 * Math.atan(Math.tan(state.hfov / 2 * DEG) * H / W) / DEG;
   $('viewSel').replaceChildren(...imgs.map((_, i) => new Option(times ? `Frame ${i + 1} of ${imgs.length} (${times[i].toFixed(1)} s)` : `Image ${i + 1} of ${imgs.length}`, i)));
   $('viewSel').hidden = imgs.length < 2;
@@ -201,6 +202,22 @@ function trajectoryPoints(doc) {
   return coords.some(c => c.x_norm !== coords[0].x_norm || c.y_norm !== coords[0].y_norm) ? coords : null;
 }
 
+// Dense depth for image 1 from /api/dense_depth: {w, h, map: Float32Array} or {error}. Optional: IDW is the fallback.
+async function fetchDense() {
+  try {
+    const fd = new FormData(); fd.append('image', state.files[0]);
+    const res = await fetch('/api/dense_depth', { method: 'POST', body: fd });
+    if (!res.ok) return { error: `${res.status}: ${(await res.text()).slice(0, 200)}` };
+    const j = await res.json();
+    if (j.error) return { error: j.error };  // moge_server.py not running
+    const bin = atob(j.depth), half = new Uint16Array(bin.length >> 1);
+    for (let i = 0; i < half.length; i++) half[i] = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);  // little-endian float16
+    const map = Float32Array.from(half, (x) => { const e = (x >> 10) & 31, m = x & 1023;  // depth is >= 0: no sign
+      return e === 31 ? 0 : e ? 2 ** (e - 15) * (1 + m / 1024) : 2 ** -14 * (m / 1024); });
+    return { w: j.w, h: j.h, map };
+  } catch (e) { return { error: e.message }; }
+}
+
 function detectDepth() {
   const n = intInput('grid');
   const model = $('model').value;  // both requests go to one model, even if the list changes meanwhile
@@ -218,8 +235,10 @@ function detectDepth() {
     const per = Math.ceil(grid.length / Math.ceil(grid.length / DEPTH_CHUNK));  // points in the largest chunk (the server splits equally)
     const maxTokens = 64 + per * 24;
     const poll = setInterval(() => showProgress(bar, maxTokens, per, n * n), 500);
+    const denseReq = fetchDense();  // runs while Molmo3 generates
     const doc = await callModel(PRESETS.depthPts[1], { points: grid, maxTokens, firstOnly: true, model, chunk: DEPTH_CHUNK })
       .finally(() => clearInterval(poll));
+    const dd = await denseReq;
     // Points come back sorted by position, not input order, so use the returned coordinates as-is.
     const samples = (doc.multi_modal || []).filter(e => e.type === 'points_3d').flatMap(e => e.coordinates);
     if (!samples.length) throw fail('No depth samples returned. See Raw JSON. The previous depth is kept.');
@@ -230,11 +249,15 @@ function detectDepth() {
       cells[depthCell(c.x_norm, c.y_norm, n)] = 1;
       depth.push({ u: c.x_norm, v: c.y_norm, d: c.depth });
     }
-    Object.assign(state, { depth, depthGrid: { n, cells } });
+    // One scale for the dense map: median of Molmo3 depth / dense depth at the samples (DIODE: docs/LITERATURE.md).
+    const ratios = dd.map ? depth.map((s) => s.d / denseRaw(dd, s.u, s.v)).filter((r) => Number.isFinite(r) && r > 0).sort((a, b) => a - b) : [];
+    const dense = ratios.length ? { ...dd, s: ratios[ratios.length >> 1] } : null;
+    Object.assign(state, { depth, depthGrid: { n, cells }, dense });
     rebuildScene(); setPOV();
     const ds = state.depth.map((s) => s.d);
     $('answer').textContent = `${state.fovKnown ? '' : 'Assumed '}FoV ${state.hfov.toFixed(1)}° × ${state.vfov.toFixed(1)}° (${fovDoc.text})\n` +
-      `${state.depth.length}/${n * n} depth samples, ${ds.length ? Math.min(...ds).toFixed(2) + "–" + Math.max(...ds).toFixed(2) + " m" : "no valid depth"}`;
+      `${state.depth.length}/${n * n} depth samples, ${ds.length ? Math.min(...ds).toFixed(2) + "–" + Math.max(...ds).toFixed(2) + " m" : "no valid depth"}\n` +
+      (dense ? `Surface: MoGe-3 L dense depth × ${dense.s.toFixed(2)} (scaled to the samples)` : `Surface: IDW between the samples (dense depth: ${dd.error || 'no overlap with the samples'})`);
     status(`Depth done in ${(fovDoc.seconds + doc.seconds).toFixed(1)}s (${doc.model}).`);
   }).finally(() => { bar.hidden = true; });
 }
@@ -268,11 +291,22 @@ function depthCell(u, v, n) {
   const cell = t => Math.max(0, Math.min(n - 1, Math.floor(t * n)));
   return cell(v) * n + cell(u);
 }
+// Bilinear sample of a dense map at normalized (u, v), pixel centres; 0 unless all four corners have depth.
+function denseRaw({ w, h, map }, u, v) {
+  const x = Math.min(Math.max(u * w - 0.5, 0), w - 1), y = Math.min(Math.max(v * h - 0.5, 0), h - 1);
+  const x0 = Math.min(Math.floor(x), w - 2), y0 = Math.min(Math.floor(y), h - 2), fx = x - x0, fy = y - y0;
+  const a = map[y0 * w + x0], b = map[y0 * w + x0 + 1], c = map[(y0 + 1) * w + x0], d = map[(y0 + 1) * w + x0 + 1];
+  if (!(a > 0 && b > 0 && c > 0 && d > 0)) return 0;
+  return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+}
+// A grid cell where Molmo3 gave no depth stays a hole; with dense depth, MoGe's mask also counts (as scored in tests/depth_eval.py).
 function hasDepthCell(u, v) {
   const { cells, n } = state.depthGrid;
-  return cells[depthCell(u, v, n)] === 1;
+  return cells[depthCell(u, v, n)] === 1 && (!state.dense || denseRaw(state.dense, u, v) > 0);
 }
 function interpolateDepth(u, v) {
+  const dd = state.dense && denseRaw(state.dense, u, v);
+  if (dd > 0) return dd * state.dense.s;
   let wsum = 0, dsum = 0;
   for (const s of state.depth) {
     const q = (s.u - u) ** 2 + (s.v - v) ** 2;
@@ -431,7 +465,7 @@ function buildSplats() {
   scene.add(mesh);
   mesh.initialized.then(() => {
     if (mesh !== splatMesh) return;  // a newer rebuild replaced it
-    state.splats = { count: keep.length - cut, cut, w, h, ms: Math.round(performance.now() - t0) };
+    state.splats = { count: keep.length - cut, cut, samples: keep.length, w, h, ms: Math.round(performance.now() - t0) };
     status(`${state.splats.count} splats from ${w}×${h} samples, ${cut} cut at depth breaks (built in ${state.splats.ms} ms).`);
     requestRender();
   });

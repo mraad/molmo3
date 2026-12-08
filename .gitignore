@@ -7,3 +7,4 @@ results/shots/
 results/*/shots/
 __pycache__/
 results/splat-shots/
+results/dense-shots/
