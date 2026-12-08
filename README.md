@@ -90,6 +90,7 @@ also has `mask_png` (data URLs). The server decodes `<dopoints>` tags into `dopo
   It is depth along the camera axis, not the straight-line distance.
 - **Detect depth.** Molmo3 gives metric depth at points, not as a dense map. The app asks for the camera FoV,
   then for the depth at an N×N grid (2–32; generation time depends on the GPU and batch size). It interpolates the samples into a textured surface.
+- **Splats.** After "Detect depth", "Splats" redraws the depth surface as Gaussian splats (Spark): one flat splat per sample of image 1 (384 samples on the longer side), placed at the interpolated depth, oriented to the surface and coloured from the photo. Splats on a steep ramp along the view ray (stretched more than 5 times, which is how IDW smooths an object edge) are cut, so edges show a gap instead of a rubber sheet. "Mesh" switches back. The splats show Molmo3's coarse depth grid in another form; they add no 3D detail.
 - **Scene.** It shows the camera at the origin, the frustum from the FoV, the image plane inside the frustum,
   a yellow ray from the camera to each grounded point, normal arrows, 3D boxes, and paths.
   Masks are drawn on the texture.

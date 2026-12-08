@@ -47,10 +47,10 @@ tests/e2e.py IMAGE --url http://host:port/
 - Distance labels: `distLabel` gives a point overlay its `label`: the model's depth, else `~` + `depthAt` on image 1, else none. A 3D box center is labeled with its z. This is depth along the camera axis, not the straight-line distance.
 - Nothing resets when `#model` changes; FoV and depth from the other model stay until "Detect depth" runs again.
 - `showDoc` handles a new answer: it decodes the masks once and adopts the answer's camera if no FoV is known yet.
-- `rebuildScene` runs whenever depth or FoV changes. It rebuilds the camera, the frustum and the depth surface, then calls `placeResults`.
+- `rebuildScene` runs whenever depth or FoV changes. It rebuilds the camera, the frustum and the depth surface (and, when "Splats" is on, `buildSplats`: one Spark Gaussian per sample of image 1 at the IDW depth; splats stretched > `SPLAT_MAX_STRETCH` along the view ray are cut at depth breaks; `state.splats` holds `count` and `cut`), then calls `placeResults`.
 - `placeResults` (sync) rebuilds the 3D results, the 2D overlays and the answer text from `state.doc`. Placement belongs here, so results follow depth and FoV changes. Only view-0 results of an image upload go into the 3D scene.
 - The "2D image" toggle shows `#flat`, a large copy of `#preview` made at the end of `redraw()`. 3D boxes reach 2D as `segs` overlays (edges projected with `project()`, the inverse of `unproject`).
-- The `#preview` canvas is also the CanvasTexture. Rendering is on demand through `requestRender()`; nothing runs a frame loop.
+- The `#preview` canvas is also the CanvasTexture. Rendering is on demand through `requestRender()`; nothing runs a frame loop. Spark (2.4.0, needs Three.js >= 0.180; the import map loads 0.186.1) sorts splats in a worker and calls `onDirty` -> `requestRender()` for the next frame.
 - Once an FoV is known it is kept for the whole image (the model gives different FoVs per task) and is appended to the 3D-box prompt.
 - `window.app = { scene, results, state, depthAt }` is what `tests/e2e.py` evaluates against (also `state.overlays[].view/.label`, `state.imgs`, `state.times`, `state.view`, `state.clicks`). Keep those names, or update the test with them.
 

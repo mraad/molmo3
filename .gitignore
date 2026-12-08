@@ -6,3 +6,4 @@ logs/
 results/shots/
 results/*/shots/
 __pycache__/
+results/splat-shots/

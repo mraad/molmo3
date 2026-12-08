@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { SparkRenderer, SplatMesh } from '@sparkjsdev/spark';
 
 // Scene frame = model camera frame (x right, y down, z forward) flipped by D = diag(1,-1,-1),
 // so the model camera sits at the origin looking down -Z, as a Three.js camera does.
@@ -334,12 +335,20 @@ const grid = new THREE.GridHelper(20, 40, 0x333333, 0x222222); scene.add(grid);
 const cameraRig = new THREE.Group(), surface = new THREE.Group(), results = new THREE.Group();
 scene.add(cameraRig, surface, results);
 let wire = false;
+// Splats: one flat Gaussian per sample of image 1, at its interpolated depth (SHARP's initializer idea, without the model).
+const SPLAT_RES = 384, SPLAT_SIGMA = 0.6;  // samples along the longer image side; sigma as a fraction of the sample spacing
+// Depth-break cut: IDW has no jumps, so an object edge becomes a steep ramp nearly along the view ray.
+// A splat stretched more than this (1 / |normal . ray|) is dropped, leaving a gap instead of a rubber sheet.
+const SPLAT_MAX_STRETCH = 5;
+let splatsOn = false, splatMesh = null;
+scene.add(new SparkRenderer({ renderer, onDirty: () => requestRender() }));  // Spark sorts in a worker and asks for the next frame
 
 function clearGroup(g) { for (const c of [...g.children]) { g.remove(c); c.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); } }
 const line = (pts, color, opacity = 1) => new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
 
 function rebuildScene() {
   clearGroup(cameraRig); clearGroup(surface);
+  if (splatMesh) { scene.remove(splatMesh); splatMesh.dispose(); splatMesh = null; state.splats = null; }
   if (!state.imgs.length) return;
   const far = sceneDepth() * 1.1, planeD = Math.min(0.5, medianDepth() * 0.4);
   const o = new THREE.Vector3(), corners = [[0, 0], [1, 0], [1, 1], [0, 1]];
@@ -379,8 +388,53 @@ function rebuildScene() {
       m.position.copy(unproject(s.u, s.v, s.d)); surface.add(m);
     }
   }
+  if (splatsOn && state.depth.length && !state.times) buildSplats();
   grid.position.y = unproject(0.5, 1, sceneDepth()).y - 0.01;  // the bottom image edge at the far depth
   placeResults();
+}
+
+function buildSplats() {
+  const t0 = performance.now(), im = state.imgs[0];
+  const w = im.width >= im.height ? SPLAT_RES : Math.round(SPLAT_RES * im.width / im.height);
+  const h = im.width >= im.height ? Math.round(SPLAT_RES * im.height / im.width) : SPLAT_RES;
+  const cv = new OffscreenCanvas(w, h), g = cv.getContext('2d'); g.drawImage(im, 0, 0, w, h);
+  const rgba = g.getImageData(0, 0, w, h).data;
+  // Depth at every sample (IDW is smooth, so neighbours never cross an edge); splats only where the grid has depth.
+  const depth = new Float32Array(w * h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) depth[j * w + i] = interpolateDepth((i + 0.5) / w, (j + 0.5) / h);
+  const at = (i, j) => { i = Math.max(0, Math.min(w - 1, i)); j = Math.max(0, Math.min(h - 1, j)); return unproject((i + 0.5) / w, (j + 0.5) / h, depth[j * w + i]); };
+  const keep = [];
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (hasDepthCell((i + 0.5) / w, (j + 0.5) / h)) keep.push(j * w + i);
+  const tx = new THREE.Vector3(), ty = new THREE.Vector3(), n = new THREE.Vector3(), e2 = new THREE.Vector3();
+  const scales = new THREE.Vector3(), basis = new THREE.Matrix4(), q = new THREE.Quaternion(), color = new THREE.Color();
+  let cut = 0;
+  const mesh = splatMesh = new SplatMesh({
+    maxSplats: keep.length,
+    constructSplats: (splats) => {
+      for (const k of keep) {
+        const i = k % w, j = (k - i) / w;
+        // Central differences span two samples, so half of them is one sample spacing on the surface.
+        tx.subVectors(at(i + 1, j), at(i - 1, j)).multiplyScalar(i > 0 && i < w - 1 ? 0.5 : 1);
+        ty.subVectors(at(i, j + 1), at(i, j - 1)).multiplyScalar(j > 0 && j < h - 1 ? 0.5 : 1);
+        const sx = tx.length() * SPLAT_SIGMA, sy = ty.length() * SPLAT_SIGMA;
+        n.crossVectors(tx, ty).normalize();
+        const c = at(i, j);
+        if (Math.abs(n.dot(c)) < c.length() / SPLAT_MAX_STRETCH) { cut++; continue; }
+        tx.normalize(); e2.crossVectors(n, tx);
+        q.setFromRotationMatrix(basis.makeBasis(tx, e2, n));
+        scales.set(sx, sy, Math.min(sx, sy) * 0.1);
+        color.setRGB(rgba[k * 4] / 255, rgba[k * 4 + 1] / 255, rgba[k * 4 + 2] / 255);
+        splats.pushSplat(c, scales, q, 1, color);
+      }
+    },
+  });
+  scene.add(mesh);
+  mesh.initialized.then(() => {
+    if (mesh !== splatMesh) return;  // a newer rebuild replaced it
+    state.splats = { count: keep.length - cut, cut, w, h, ms: Math.round(performance.now() - t0) };
+    status(`${state.splats.count} splats from ${w}×${h} samples, ${cut} cut at depth breaks (built in ${state.splats.ms} ms).`);
+    requestRender();
+  });
 }
 
 // Place a grounded pixel in 3D: its own depth when the model gave one, else the depth surface, else the far plane.
@@ -552,7 +606,13 @@ $('flatBtn').onclick = () => showFlat(flat.hidden);
 $('povBtn').onclick = () => { showFlat(false); setPOV(); };
 $('orbitBtn').onclick = () => { showFlat(false); setOverview(); };
 $('wireBtn').onclick = () => { wire = !wire; surface.traverse((o) => { if (o.material?.map) o.material.wireframe = wire; }); requestRender(); };
-$('meshBtn').onclick = (e) => { surface.visible = !surface.visible; e.target.textContent = surface.visible ? 'Hide surface' : 'Show surface'; requestRender(); };
+function showSurface(on) { surface.visible = on; $('meshBtn').textContent = on ? 'Hide surface' : 'Show surface'; requestRender(); }
+$('meshBtn').onclick = () => showSurface(!surface.visible);
+$('splatBtn').onclick = (e) => {
+  if (!state.depth.length) return status('Run "Detect depth" first: the splats are built from the depth samples.', true);
+  splatsOn = !splatsOn; e.target.textContent = splatsOn ? 'Mesh' : 'Splats';
+  showSurface(!splatsOn); rebuildScene();
+};
 
 // Render on demand (camera moves, scene or texture changes, resize), not every frame.
 let renderPending = false;
