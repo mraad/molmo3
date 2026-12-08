@@ -2,6 +2,8 @@
 
 ## User photograph
 
+The user took [this street photograph](trash_cans.jpeg) of two trash cans at a kerb and supplied it for testing (3024×4032). House numbers on the cans, a door label and two licence plates are blurred, and all metadata (GPS, device, dates) is removed. The original is kept out of Git (`.gitignore`).
+
 The user took [this kitchen photograph](toast_bread_jam_wine.jpeg) and supplied it for testing. The original JPEG stores 2016×1512 pixels with EXIF orientation 6. The browser and model should both see the toaster and bread upright at 1512×2016.
 
 ## scikit-image sample data (BSD-3 repo; image licenses in `skimage/data/README.txt`)
