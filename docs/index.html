@@ -221,7 +221,7 @@ The app appends the known FoV to the 3D box prompt, for example <code>Find the 3
   <tr><td>uv</td><td>Required. <code>server.py</code> and <code>tests/e2e.py</code> are uv scripts with inline dependencies.</td></tr>
   <tr><td>torch build on spark3</td><td>uv installs <code>torch 2.11.0+cu130</code>. Its arch list stops at <code>sm_120</code>, but it runs on the GB10 (<code>sm_121</code>). A bf16 matrix product on the GPU was checked.</td></tr>
   <tr><td>Pinned packages</td><td><code>transformers==5.5.3</code>, <code>torch==2.11.*</code>, <code>torchvision</code>, <code>numpy</code>, <code>pillow</code>, <code>fastapi</code>, <code>uvicorn</code>, <code>python-multipart</code>. uv <code>exclude-newer = 2026-04-12T00:00:00Z</code>.</td></tr>
-  <tr><td>Browser</td><td>A browser with WebGL and ES module import maps. The app loads Three.js 0.170.0 from <code>cdn.jsdelivr.net</code>, so it needs network access.</td></tr>
+  <tr><td>Browser</td><td>A browser with WebGL and ES module import maps. The app loads Three.js 0.186.1 and Spark 2.4.0 (Gaussian splats) from <code>cdn.jsdelivr.net</code>, so it needs network access.</td></tr>
   <tr><td>Tests</td><td><code>curl</code> and <code>python3</code> for <code>smoke.sh</code>. Google Chrome for <code>tests/e2e.py</code> (Playwright uses <code>channel="chrome"</code>).</td></tr>
 </table>
 <p class="caution">Do not loosen the version pins or change the commits in <code>MODELS</code>. With transformers 5.26 the model loads, but every answer decodes as <code>&lt; 9 9 9 ...</code>. Newer transitive packages (for example <code>kernels</code>) break transformers 5.5.3 at import.</p>

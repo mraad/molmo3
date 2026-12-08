@@ -37,8 +37,9 @@
 </style>
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+  "@sparkjsdev/spark": "https://cdn.jsdelivr.net/npm/@sparkjsdev/spark@2.4.0/dist/spark.module.js"
 } }
 </script>
 </head>
@@ -81,8 +82,9 @@
     <button id="orbitBtn" class="alt">Overview</button>
     <button id="wireBtn" class="alt">Wireframe</button>
     <button id="meshBtn" class="alt">Hide surface</button>
+    <button id="splatBtn" class="alt">Splats</button>
   </div>
-  <div id="legend">White: camera + frustum · Yellow: rays · Spheres: grounded points · Cyan: normals · Orange: 3D boxes · Magenta: paths and motion arrows</div>
+  <div id="legend">White: camera + frustum · Yellow: rays · Spheres: grounded points · Cyan: normals · Orange: 3D boxes · Magenta: paths and motion arrows · Splats: the depth surface as Gaussians</div>
 </div>
 <script src="vendor/markdown-it.min.js"></script>
 <script type="module" src="app.js"></script>

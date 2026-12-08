@@ -104,6 +104,15 @@ with sync_playwright() as p:
     assert pg.evaluate("app.state.depth.length") == before, "empty depth answer replaced the depth samples"
     pg.unroute("**/api/generate")
     assert re.fullmatch(r"~\d+\.\d\d m", pg.evaluate(LABELS)[0]), "no estimated (~) distance label from the depth surface"
+    # Splats: with every grid cell valid (36/36), each sample is a splat or is cut at a depth break, and the mesh hides.
+    pg.click("#splatBtn"); pg.wait_for_function("app.state.splats")
+    sp = pg.evaluate("app.state.splats")
+    print(f"splats     {sp}")
+    assert sp["count"] + sp["cut"] == sp["w"] * sp["h"] and sp["count"] > sp["cut"], f"splat count {sp}"
+    assert pg.inner_text("#meshBtn") == "Show surface", "the mesh did not hide behind the splats"
+    pg.click("#povBtn"); shot("splats")
+    pg.click("#splatBtn")
+    assert pg.evaluate("app.state.splats") is None and pg.inner_text("#meshBtn") == "Hide surface", "splats did not switch back to the mesh"
     pg.click("#orbitBtn")
     run("box3d", "cup", expect="^box cup")
     du, dv = pg.evaluate(BOX_REPROJ); assert abs(du) < .02 and abs(dv) < .02, f"box center reprojects off by {du:.3f}, {dv:.3f}"
