@@ -1,10 +1,10 @@
 # Molmo3 3D Explorer: user guide
 
-Last updated: 2026-12-07
+Last updated: 2026-12-08
 
 This guide tells you how to use the app, with examples. Every example result comes from a recorded run on spark3 (`results/*.json` or the browser test), unless the example says otherwise. For install details, the API and the full reference, see [`docs/index.html`](index.html).
 
-For the phone photograph, use [Check toaster instructions on a phone photo](PHONE_PHOTO.md). It includes the reference procedure, the orientation check, and the measured results from both checkpoints.
+For sharper depth with the optional dense depth server, see [Dense depth and splats](DENSE_DEPTH.md). For the phone photograph, use [Check toaster instructions on a phone photo](PHONE_PHOTO.md). It includes the reference procedure, the orientation check, and the measured results from both checkpoints.
 
 ## Contents
 
@@ -116,7 +116,7 @@ For an optional depth surface:
 1. Set **Depth grid** to 6.
 2. Click **Detect depth**.
 
-The app interpolates valid samples. Cells with invalid or missing samples remain empty.
+The app interpolates valid samples. Cells with invalid or missing samples remain empty. If the dense depth server runs, the surface comes from a dense depth map scaled to the samples instead, and the last line of the answer says "Surface: MoGe-3 L dense depth × s". See [Dense depth and splats](DENSE_DEPTH.md).
 
 Detect depth is slow on spark3: about 1.1 s per grid point with 8B, 0.7 s with 4B. A 6×6 grid took 42 s with 8B. The default grid is 8×8. The range is 2×2 to 32×32. The progress count is an estimate. The final count includes only valid depth samples. The server runs a large grid as batched chunks of up to 36 points: on gc6, a 16×16 grid (256 points) took 12 s and a 32×32 grid (1024 points) took 39 s. While it runs, a progress bar below the status fills, and the status counts the points:
 

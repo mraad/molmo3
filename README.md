@@ -2,7 +2,7 @@
 
 Runs [allenai/Molmo3-8B](https://huggingface.co/allenai/Molmo3-8B) and [allenai/Molmo3-4B](https://huggingface.co/allenai/Molmo3-4B)
 locally and shows their 2D/3D outputs in a Three.js scene. Input: one image, 2–7 images of one scene (multi-view), or one video.
-Full documentation: `docs/index.html`. [User guide with examples](docs/USER_GUIDE.md). [Check toaster instructions on a phone photo](docs/PHONE_PHOTO.md). [Literature review and next steps](docs/LITERATURE.md). Model background: the Ai2 blog post [Molmo 3](https://allenai.org/blog/molmo3).
+Full documentation: `docs/index.html`. [User guide with examples](docs/USER_GUIDE.md). [Check toaster instructions on a phone photo](docs/PHONE_PHOTO.md). [Literature review and next steps](docs/LITERATURE.md). [Dense depth: setup, use, before and after](docs/DENSE_DEPTH.md). Model background: the Ai2 blog post [Molmo 3](https://allenai.org/blog/molmo3).
 
 ## GPU node (spark3)
 
@@ -49,6 +49,8 @@ names it (under the global lock) and stays loaded. `MODELS` in `server.py` pins 
 4B `59552be…`), which also pins the remote model code that `trust_remote_code` runs. There is no `--revision` flag.
 
 ## Dense depth sidecar (optional, Linux + NVIDIA)
+
+Step-by-step setup, use, and before/after results: [`docs/DENSE_DEPTH.md`](docs/DENSE_DEPTH.md).
 
 `moge_server.py` serves MoGe-3 L on port 8001; `server.py` forwards `POST /api/dense_depth` to it (`--moge-url`). It is a
 separate uv script because MoGe-3 needs torch 2.14.1 and `server.py`'s pins must not move. Run it on another GPU of the same node:

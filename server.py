@@ -139,7 +139,7 @@ def decode(processor, ids, grounding, media, intrinsics):
 def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model: str = Form(args.model),
              points: str = Form(""), times: str = Form(""), hfov: float = Form(0), vfov: float = Form(0),
              max_new_tokens: int = Form(512), chunk: int = Form(0)):
-    """`image`: 1 to 5 images (repeat the field), or with `times` the frames of one video.
+    """`image`: 1 to 7 images (repeat the field), or with `times` the frames of one video.
     `model`: a MODELS key. `points`: JSON list of {x_norm, y_norm, mm_ix?, time?}; rendered as a tag at
     `{points}` in the prompt (or appended). `mm_ix` is the image index, `time` the video time in seconds.
     `times`: JSON list of seconds, one per frame. `hfov`/`vfov` (degrees): the known camera of the first
@@ -248,12 +248,20 @@ def get_progress():
 
 
 @app.post("/api/dense_depth")
-def dense_depth(image: UploadFile = File(...), hfov: float = Form(0)):
+def dense_depth(image: UploadFile = File(...)):
     """Forward one image to moge_server.py (its own process and pins): dense metric depth, float16, 0 = no depth."""
     data = image.file.read(MAX_FILE_BYTES + 1)
     if len(data) > MAX_FILE_BYTES:
         raise HTTPException(413, f"files must be at most {MAX_FILE_BYTES >> 20} MB each")
-    req = urllib.request.Request(f"{args.moge_url}/depth?hfov={hfov:g}", data=data, method="POST",
+    try:  # the same pixel limit as /api/generate, from the header, before the sidecar decodes anything
+        w, h = Image.open(io.BytesIO(data)).size
+    except Image.DecompressionBombError:
+        w = h = MAX_IMAGE_PIXELS  # far over the limit: PIL refuses it from the header
+    except Exception as e:
+        raise HTTPException(400, f"not an image: {e}")
+    if w * h > MAX_IMAGE_PIXELS:
+        raise HTTPException(413, f"images must be at most {MAX_IMAGE_PIXELS // 10**6} MP each")
+    req = urllib.request.Request(f"{args.moge_url}/depth", data=data, method="POST",
                                  headers={"Content-Type": "application/octet-stream"})
     try:
         with urllib.request.urlopen(req, timeout=120) as r:

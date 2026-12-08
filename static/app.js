@@ -304,9 +304,23 @@ function hasDepthCell(u, v) {
   const { cells, n } = state.depthGrid;
   return cells[depthCell(u, v, n)] === 1 && (!state.dense || denseRaw(state.dense, u, v) > 0);
 }
+// Scaled dense depth at (u, v). At a mask edge (a mesh vertex or a splat neighbour just outside MoGe's mask), the
+// nearest valid map pixel within 3 px: mixing in IDW there would give spikes. 0 = no dense depth near (u, v).
+function denseAt(u, v) {
+  const D = state.dense, b = denseRaw(D, u, v);
+  if (b > 0) return b * D.s;
+  const x = u * D.w - 0.5, y = v * D.h - 0.5, x0 = Math.round(x), y0 = Math.round(y);
+  let best = 0, bq = Infinity;
+  for (let j = Math.max(0, y0 - 3); j <= Math.min(D.h - 1, y0 + 3); j++)
+    for (let i = Math.max(0, x0 - 3); i <= Math.min(D.w - 1, x0 + 3); i++) {
+      const d = D.map[j * D.w + i], q = (i - x) ** 2 + (j - y) ** 2;
+      if (d > 0 && q < bq) { bq = q; best = d; }
+    }
+  return best * D.s;
+}
 function interpolateDepth(u, v) {
-  const dd = state.dense && denseRaw(state.dense, u, v);
-  if (dd > 0) return dd * state.dense.s;
+  const dd = state.dense && denseAt(u, v);
+  if (dd > 0) return dd;  // deeper inside the mask only hidden geometry remains, so IDW there shows nowhere
   let wsum = 0, dsum = 0;
   for (const s of state.depth) {
     const q = (s.u - u) ** 2 + (s.v - v) ** 2;
@@ -371,7 +385,7 @@ scene.add(cameraRig, surface, results);
 let wire = false;
 // Splats: one flat Gaussian per sample of image 1, at its interpolated depth (SHARP's initializer idea, without the model).
 const SPLAT_RES = 384, SPLAT_SIGMA = 0.6;  // samples along the longer image side; sigma as a fraction of the sample spacing
-// Depth-break cut: IDW has no jumps, so an object edge becomes a steep ramp nearly along the view ray.
+// Depth-break cut: at an object edge the surface runs nearly along the view ray (an IDW ramp, or a real jump in dense depth).
 // A splat stretched more than this (1 / |normal . ray|) is dropped, leaving a gap instead of a rubber sheet.
 const SPLAT_MAX_STRETCH = 5;
 let splatsOn = false, splatMesh = null;
@@ -433,7 +447,7 @@ function buildSplats() {
   const h = im.width >= im.height ? Math.round(SPLAT_RES * im.height / im.width) : SPLAT_RES;
   const cv = new OffscreenCanvas(w, h), g = cv.getContext('2d'); g.drawImage(im, 0, 0, w, h);
   const rgba = g.getImageData(0, 0, w, h).data;
-  // Depth at every sample (IDW is smooth, so neighbours never cross an edge); splats only where the grid has depth.
+  // Depth at every sample; splats only where the surface has depth (hasDepthCell).
   const depth = new Float32Array(w * h);
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) depth[j * w + i] = interpolateDepth((i + 0.5) / w, (j + 0.5) / h);
   const at = (i, j) => { i = Math.max(0, Math.min(w - 1, i)); j = Math.max(0, Math.min(h - 1, j)); return unproject((i + 0.5) / w, (j + 0.5) / h, depth[j * w + i]); };
