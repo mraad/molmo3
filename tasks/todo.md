@@ -73,3 +73,19 @@ was multi-view pointing (photo + other views of the same scene). No clip shows v
 - [x] app: depth grid sent with `chunk=36`, reads all `points_3d` elements; progress per chunk; grid max 32 (MAX_CHUNKS 32)
 - [x] smoke.sh: 12x12 chunked case (>= 108/144), `chunk=-1` 400; smoke 8B+4B and e2e 8B+4B pass on gc6; earlier answers unchanged
 - [x] Street photo: 12x12 108/144 in 12.0 s, 16x16 160/256 in 11.5 s (gc6); docs, README, CLAUDE.md, user guide
+
+## 2026-12-08: dense depth scaled by Molmo3 (docs/LITERATURE.md items 1 and 2), branch `dense-depth`
+
+- [x] docs/LITERATURE.md: literature review + next steps; README links it
+- [x] `moge_server.py`: separate uv script (Apollo's proven pins: torch 2.14.1, MoGe commit 74fbce0), MoGe-3 L fp16,
+      `POST /depth` -> float16 metric depth + mask at ~384 px on the longer side, + FoV; own port (8001). server.py pins untouched
+- [x] `server.py`: forward `POST /api/dense_depth` to the sidecar (400/503 when it is not running)
+- [x] `tests/depth_eval.py`: seeded DIODE val subset (~100 frames, half indoor / half outdoor, copied from spark1);
+      per frame: Molmo3 6x6 (+ FoV) via /api/generate, MoGe via /api/dense_depth; score on DIODE-valid ∩ MoGe-valid pixels:
+      Molmo3 + IDW (exact port of app.js, checked against one browser value), MoGe alone, MoGe x s (s = median Molmo3/MoGe
+      at valid grid points), oracle GT-median rescale; AbsRel + δ1, indoor/outdoor; Molmo3 coverage (-1 depths) separately
+- [x] Run on gc6 (both models, tmux + logs), save results/depth-eval/, write the result into docs/LITERATURE.md (keep it if it is bad for us)
+- [x] App, only if MoGe x s beats IDW: after "Detect depth" fetch the dense map; `interpolateDepth` samples it bilinearly x s,
+      `hasDepthCell` uses the MoGe mask; IDW stays the fallback; s recomputed when depth samples change
+- [x] e2e: dense depth step; recheck the 16x16 splat overview + cut %; maximum input: 10 MP street photo and phone photo
+- [ ] Docs (README, CLAUDE.md, docs/index.html), stop gc6 tmux jobs and tunnels

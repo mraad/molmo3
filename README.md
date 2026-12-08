@@ -2,7 +2,7 @@
 
 Runs [allenai/Molmo3-8B](https://huggingface.co/allenai/Molmo3-8B) and [allenai/Molmo3-4B](https://huggingface.co/allenai/Molmo3-4B)
 locally and shows their 2D/3D outputs in a Three.js scene. Input: one image, 2–7 images of one scene (multi-view), or one video.
-Full documentation: `docs/index.html`. [User guide with examples](docs/USER_GUIDE.md). [Check toaster instructions on a phone photo](docs/PHONE_PHOTO.md). Model background: the Ai2 blog post [Molmo 3](https://allenai.org/blog/molmo3).
+Full documentation: `docs/index.html`. [User guide with examples](docs/USER_GUIDE.md). [Check toaster instructions on a phone photo](docs/PHONE_PHOTO.md). [Literature review and next steps](docs/LITERATURE.md). Model background: the Ai2 blog post [Molmo 3](https://allenai.org/blog/molmo3).
 
 ## GPU node (spark3)
 
@@ -48,6 +48,17 @@ Options: `--port`, `--host`, `--max-crops 24` (the card's eval setting; slower),
 names it (under the global lock) and stays loaded. `MODELS` in `server.py` pins each repo to a commit (8B `c142d44…`,
 4B `59552be…`), which also pins the remote model code that `trust_remote_code` runs. There is no `--revision` flag.
 
+## Dense depth sidecar (optional, Linux + NVIDIA)
+
+`moge_server.py` serves MoGe-3 L on port 8001; `server.py` forwards `POST /api/dense_depth` to it (`--moge-url`). It is a
+separate uv script because MoGe-3 needs torch 2.14.1 and `server.py`'s pins must not move. Run it on another GPU of the same node:
+
+```bash
+env -u LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES=1 HF_HOME=/opt/dlami/nvme/molmo3-hf ./moge_server.py   # gc6; first call ~10 s, then ~0.1 s
+tests/e2e.py --dense            # also requires dense depth
+tests/depth_eval.py --grid 6    # DIODE val: IDW vs MoGe vs MoGe scaled to Molmo3 -> results/depth-eval/
+```
+
 ## Other GPU nodes
 
 On the AWS nodes `gc1`/`gc6` (x86_64, RTX PRO 6000) start the server with `env -u LD_LIBRARY_PATH` (else `import torch` hangs at `cannot load symbol cublasLtGetVersion`) and `HF_HOME=/opt/dlami/nvme/molmo3-hf`. Smoke-test a second node through another port: `URL=http://127.0.0.1:8001/api/generate OUT=results/gc6 ./smoke.sh`. `tests/bench_depth.py` measures the depth grid batched and on several GPUs (no server needed). Steps and results: `docs/index.html` 4.5 and 7.4.
@@ -90,6 +101,7 @@ also has `mask_png` (data URLs). The server decodes `<dopoints>` tags into `dopo
   It is depth along the camera axis, not the straight-line distance.
 - **Detect depth.** Molmo3 gives metric depth at points, not as a dense map. The app asks for the camera FoV,
   then for the depth at an N×N grid (2–32; generation time depends on the GPU and batch size). It interpolates the samples into a textured surface.
+- **Dense surface.** When `moge_server.py` runs, "Detect depth" also fetches MoGe-3 L dense depth for image 1 and scales it by one factor, the median of Molmo3 depth / MoGe depth at the grid points. The mesh, the splats and the `~` distance labels then use the scaled map. In the splats, object edges become gaps (the depth-break cut); the mesh still bridges them with long triangles. Grid cells where Molmo3 gave no depth stay holes. Without the sidecar the app falls back to IDW, and the answer text says which surface is shown. On 100 DIODE frames this raised δ1 from 0.61 (IDW) to 0.68; outdoors Molmo3's scale is sometimes 2–3× off ([results](docs/LITERATURE.md#6-result-of-step-1-diode-eval-2026-12-08)).
 - **Splats.** After "Detect depth", "Splats" redraws the depth surface as Gaussian splats (Spark): one flat splat per sample of image 1 (384 samples on the longer side), placed at the interpolated depth, oriented to the surface and coloured from the photo. Splats on a steep ramp along the view ray (stretched more than 5 times, which is how IDW smooths an object edge) are cut, so edges show a gap instead of a rubber sheet. "Mesh" switches back. The splats show Molmo3's coarse depth grid in another form; they add no 3D detail.
 - **Scene.** It shows the camera at the origin, the frustum from the FoV, the image plane inside the frustum,
   a yellow ray from the camera to each grounded point, normal arrows, 3D boxes, and paths.

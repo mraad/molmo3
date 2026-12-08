@@ -22,6 +22,7 @@ ap.add_argument("image", nargs="?", default=os.path.join(IMAGES, "sk_coffee.png"
 ap.add_argument("--model", default="8B", help="the #model option to test")
 ap.add_argument("--shots", help="default: results/shots, or results/MODEL/shots for another model")
 ap.add_argument("--url", default="http://127.0.0.1:8000/")
+ap.add_argument("--dense", action="store_true", help="require dense depth (moge_server.py running)")
 a = ap.parse_args()
 a.shots = a.shots or os.path.join(ROOT, "results", *([] if a.model == "8B" else [a.model]), "shots")
 os.makedirs(a.shots, exist_ok=True)
@@ -94,6 +95,10 @@ with sync_playwright() as p:
     pg.evaluate("window.maxBar = 0; window.barPoll = setInterval(() => { const b = document.getElementById('depthBar'); if (b.hasAttribute('value')) maxBar = Math.max(maxBar, b.value); }, 200)")
     pg.fill("#grid", "6.25"); run(None, done="Depth done", expect="36/36")
     assert pg.evaluate("clearInterval(barPoll), maxBar") >= 0.5, "the depth progress bar did not fill"
+    dense = pg.evaluate("app.state.dense && { s: app.state.dense.s, w: app.state.dense.w, h: app.state.dense.h }")
+    print(f"dense      {dense}")
+    assert dense or not a.dense, "no dense depth (is moge_server.py running?)"
+    assert not dense or 0.2 < dense["s"] < 5, f"dense depth scale {dense}"
     assert pg.evaluate("document.getElementById('depthBar').hidden"), "the depth progress bar did not hide"
     assert pg.evaluate(ON_SURFACE) < 1e-6, "point not re-placed on the depth surface"
     # A depth answer without samples must keep the previous depth, not leave the mesh without samples.
@@ -104,11 +109,11 @@ with sync_playwright() as p:
     assert pg.evaluate("app.state.depth.length") == before, "empty depth answer replaced the depth samples"
     pg.unroute("**/api/generate")
     assert re.fullmatch(r"~\d+\.\d\d m", pg.evaluate(LABELS)[0]), "no estimated (~) distance label from the depth surface"
-    # Splats: with every grid cell valid (36/36), each sample is a splat or is cut at a depth break, and the mesh hides.
+    # Splats: each sample with depth is a splat or is cut at a depth break, and the mesh hides.
     pg.click("#splatBtn"); pg.wait_for_function("app.state.splats")
     sp = pg.evaluate("app.state.splats")
     print(f"splats     {sp}")
-    assert sp["count"] + sp["cut"] == sp["w"] * sp["h"] and sp["count"] > sp["cut"], f"splat count {sp}"
+    assert sp["count"] + sp["cut"] == sp["samples"] > 0 and sp["count"] > sp["cut"], f"splat count {sp}"
     assert pg.inner_text("#meshBtn") == "Show surface", "the mesh did not hide behind the splats"
     pg.click("#povBtn"); shot("splats")
     pg.click("#splatBtn")

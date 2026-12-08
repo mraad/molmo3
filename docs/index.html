@@ -702,6 +702,16 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <p>On the street photo, the top three eighths of the image (sky and roofs) got no depth at any grid size. Below that, all grids filled almost every point. At the roof line, chunks of 32 gave depths for 75 % of the points, and chunks of 64 for 50 %. Thus the app uses small chunks. Up to 16×16, the batch costs no extra time; 32×32 took about 3 times as long as 16×16 in the app. A 32×32 surface also has more outliers (up to 40 m in the sky edge), which show as long spikes.</p>
 <p>The 8×8 row is the <code>smoke.sh</code> case without <code>chunk</code>. In the app, an 8×8 grid runs as 2 chunks of 32. On the street photo, the points without a depth are in the sky (the top 3 rows of 12, the top 6 rows of 16). A 16×16 grid takes the same time as a 12×12 grid, because the chunks run together. On spark3, the batched grid is slower (see the table above); 12×12 and 16×16 were not measured there.</p>
 
+<h3 id="res-dense">7.5 Dense depth scaled to the Molmo3 points</h3>
+<p>Measured with <code>tests/depth_eval.py</code> on 2026-12-08 on gc6: 100 DIODE val frames, 8B, 6×6 grid, MoGe-3 L from <code>moge_server.py</code>. δ1 is the share of pixels within ×1.25 of the true depth.</p>
+<table>
+  <tr><th>Surface</th><th>δ1, all</th><th>δ1, indoor</th><th>δ1, outdoor</th></tr>
+  <tr><td>Molmo3 points + IDW</td><td class="n">0.609</td><td class="n">0.714</td><td class="n">0.504</td></tr>
+  <tr><td>MoGe-3 L alone</td><td class="n">0.527</td><td class="n">0.485</td><td class="n">0.570</td></tr>
+  <tr><td>MoGe-3 L × scale from the Molmo3 points (the app)</td><td class="n">0.676</td><td class="n">0.776</td><td class="n">0.576</td></tr>
+</table>
+<p>The scaled map is better indoors. Outdoors, Molmo3 sometimes gives a scale that is 2 to 3 times too large. Full table: <code>docs/LITERATURE.md</code> section 6.</p>
+
 <h2 id="troubleshooting">8. Troubleshooting</h2>
 <table>
   <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
@@ -771,6 +781,8 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td><code>tests/e2e.py</code></td><td>Browser test (Playwright, Chrome).</td></tr>
   <tr><td><code>results/*.json</code></td><td>8B answers saved by <code>smoke.sh</code> (last run: spark3).</td></tr>
   <tr><td><code>results/4B/</code></td><td>4B answers (<code>MODEL=4B ./smoke.sh</code>) and 4B screenshots (<code>tests/e2e.py --model 4B</code>).</td></tr>
+  <tr><td><code>moge_server.py</code></td><td>Optional dense depth server (MoGe-3 L, port 8001). <code>server.py</code> forwards <code>/api/dense_depth</code> to it.</td></tr>
+  <tr><td><code>tests/depth_eval.py</code></td><td>Dense depth against DIODE ground truth (see <a href="#res-dense">7.5</a>).</td></tr>
   <tr><td><code>tests/bench_depth.py</code></td><td>Batch and multi-GPU benchmark of the depth grid (see <a href="#res-batch">7.4</a>). It needs no server.</td></tr>
   <tr><td><code>results/gc6/</code></td><td>8B and 4B (<code>results/gc6/4B/</code>) answers of the gc6 smoke test on 2026-12-07.</td></tr>
   <tr><td><code>results/m4max/</code></td><td>Answers and screenshots of the M4 Max run on 2026-12-06.</td></tr>
