@@ -187,6 +187,8 @@ For a whole object, use **Surface normals of object**. For `table`, the model ga
 
 Without a known FoV, the model uses its own camera (55.4° wide) and puts the cup at 1.06 m. The FoV changes the box distance, so get the FoV first.
 
+A street example with two trash cans about 10 m away: [Dense depth and splats, 5.5](DENSE_DEPTH.md#55-street-photo-find-the-trash-cans-and-their-distance).
+
 ### 4.8 Camera field of view
 
 - **Task:** Camera field of view.

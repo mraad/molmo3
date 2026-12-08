@@ -112,6 +112,49 @@ Before, the counter and the wall are wavy ribbons. After, the counter and the wa
 
 The dense map takes about 0.1 s and runs while Molmo3 generates, so "Detect depth" takes the same time. With dense depth, the cut count does not depend on the grid: the cut tests the splat's angle to the view ray, and one scale factor does not change angles.
 
+### 5.5 Street photo: find the trash cans and their distance
+
+Photo: [`test-images/trash_cans.jpeg`](../test-images/trash_cans.jpeg) (3024×4032, portrait; house numbers and licence plates blurred, metadata removed). Run on gc6 with 8B and the dense depth server.
+
+1. Upload `trash_cans.jpeg`.
+2. Set **Depth grid** to 16 and click **Detect depth**.
+3. Select **3D bounding boxes**, enter `trash cans`, and click **Run task**.
+4. Select **Depth of object (3D points)**, keep `trash cans`, and click **Run task**.
+5. Click **2D image** to see the boxes on the photo. Click **Overview**, then **Splats**, to see them in 3D.
+
+Answer text after step 2:
+
+```text
+FoV 52.2° × 66.3° (<camera hfov=52.20 vfov=66.30/>)
+160/256 depth samples, 4.29–38.23 m
+Surface: MoGe-3 L dense depth × 1.05 (scaled to the samples)
+```
+
+The 96 points without a depth are mostly sky. MoGe and Molmo3 almost agree on the scale here (× 1.05).
+
+Answer text after step 3:
+
+```text
+camera: hfov 52.2°, vfov 66.3°
+box trash cans: center -0.39, -0.97, -9.86 m, size 0.73×1.23×0.75 m
+box trash cans: center 0.23, -1.09, -9.66 m, size 0.69×1.13×0.70 m
+```
+
+| Can | Box distance | Point distance (step 4) | Size (w × h × d) |
+| --- | --- | --- | --- |
+| Blue (left) | 9.86 m | 10.05 m | 0.73 × 1.23 × 0.75 m |
+| Brown (right) | 9.66 m | 9.93 m | 0.69 × 1.13 × 0.70 m |
+
+| Boxes on the photo | Close-up | 3D splats (Overview) |
+| --- | --- | --- |
+| <img src="images/trash-boxes-2d.jpg" width="220" alt="The street photo with two orange 3D boxes around the blue and the brown trash can at the kerb, labelled 9.86 m and 9.66 m."> | <img src="images/trash-boxes-zoom.jpg" width="260" alt="Close-up: each can inside its own orange box with a centre dot and its distance."> | <img src="images/trash-splats.jpg" width="300" alt="3D splat view: the road in front, the two boxes at about 10 m, houses and cars behind; the sky is removed."> |
+
+- Both cans are found, each with its own box.
+- The sizes fit standard wheeled carts (about 1.1–1.2 m tall). The blue box is taller; its lid is open.
+- The box gives the depth of the can's centre, the point gives a spot on its surface, so they differ by about 0.2–0.3 m.
+- There is no ground truth for this photo, so the 10 m is not checked.
+- A run on the unblurred original (since deleted) gave the same distances (9.86 m and 9.68 m); the blur changed the brown box by 0.02 m.
+
 ## 6. Sample outputs
 
 ### 6.1 Answer text after "Detect depth" (`sk_coffee.png`, 6×6)
