@@ -223,6 +223,10 @@ with sync_playwright() as p:
       });
     }"""), "cats label and image dots differ"
     shot("cats-points")
+    upload(os.path.join(IMAGES, "toast_bread_jam_wine.jpeg"))
+    run("dopoints", "load two slices of plain bread, one per slot, and start toasting", screenshot=False)
+    assert pg.evaluate("app.state.doc.image_size") == [1512, 2016], "phone photo lost its EXIF orientation"
+    shot("phone-toaster")
     b.close()
 
 assert not errs, errs
