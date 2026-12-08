@@ -153,7 +153,7 @@ box trash cans: center 0.23, -1.09, -9.66 m, size 0.69×1.13×0.70 m
 - The sizes fit standard wheeled carts (about 1.1–1.2 m tall). The blue box is taller; its lid is open.
 - The box gives the depth of the can's centre, the point gives a spot on its surface, so they differ by about 0.2–0.3 m.
 - There is no ground truth for this photo, so the 10 m is not checked.
-- A run on the unblurred original gave the same distances (9.86 m and 9.68 m); the blur changed the brown box by 0.02 m.
+- A run on the unblurred original (since deleted) gave the same distances (9.86 m and 9.68 m); the blur changed the brown box by 0.02 m.
 
 ## 6. Sample outputs
 
