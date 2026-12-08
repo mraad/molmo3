@@ -15,7 +15,7 @@
 Its own process because server.py's pins (torch 2.11, transformers 5.5.3) must not move, and the MoGe-3 setup that is
 known to work (Apollo-Spatial-VLM setup.sh) needs torch 2.14.1 (torch 2.15's Triton can't build FlexGEMM). Linux + NVIDIA only.
 
-POST /depth: body = image bytes (EXIF orientation applied), optional ?hfov= degrees (else MoGe estimates it).
+POST /depth: body = image bytes (EXIF orientation applied). MoGe estimates the field of view.
 Answer: {"w", "h", "hfov", "depth": base64 float16 row-major, metres along the camera axis, 0 = no depth}, at most
 MAX_SIDE px on the longer side.
 """
@@ -41,17 +41,15 @@ app = FastAPI()
 
 
 @app.post("/depth")
-async def depth(request: Request, hfov: float = 0):
+async def depth(request: Request):
     try:
         im = ImageOps.exif_transpose(Image.open(io.BytesIO(await request.body()))).convert("RGB")
     except Exception as e:
         raise HTTPException(400, f"not an image: {e}")
-    if not 0 <= hfov < 180:
-        raise HTTPException(400, "hfov must be 0..180 degrees (0 = estimate)")
     im.thumbnail((MAX_IN, MAX_IN))
     x = torch.tensor(np.asarray(im) / 255.0, dtype=torch.float32, device="cuda").permute(2, 0, 1)
     with torch.inference_mode():
-        out = model.infer(x, fov_x=hfov or None, use_fp16=True)
+        out = model.infer(x, use_fp16=True)
     d = out["depth"].float()
     d = torch.where(out["mask"].bool() & torch.isfinite(d), d, torch.zeros_like(d))
     h, w = d.shape

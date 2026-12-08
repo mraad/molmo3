@@ -1,0 +1,204 @@
+# Dense depth and splats: setup, use, before and after
+
+Last updated: 2026-12-08. All results come from recorded runs on `gc6` (RTX PRO 6000, Molmo3-8B). Background and the literature: [LITERATURE.md](LITERATURE.md).
+
+## 1. What it does
+
+Molmo3 gives metric depth only at the points of a grid (N×N). The app used to fill the rest of the image by IDW (inverse distance weighting). IDW has no edges, so an object and the surface behind it join into one smooth "rubber sheet".
+
+With the dense depth server, "Detect depth" does three things:
+
+1. It asks Molmo3 for the depth at the N×N grid, as before.
+2. At the same time, it asks MoGe-3 L (a dense monocular depth model) for a depth map of the full image.
+3. It multiplies the MoGe map by one scale factor s, the median of (Molmo3 depth / MoGe depth) at the grid points.
+
+The mesh, the splats and the `~` distance labels then use the scaled map. MoGe gives the shape and the edges. Molmo3 gives the metric scale.
+
+```text
+image ──► Molmo3 (server.py, port 8000) ──► depth at N×N points ─┐
+      └─► MoGe-3 L (moge_server.py, port 8001) ──► dense map ────┴─► map × s ──► mesh, splats, labels
+```
+
+## 2. Requirements
+
+| Item | Requirement |
+| --- | --- |
+| `server.py` | As before (Molmo3, any of CUDA, MPS, CPU). |
+| `moge_server.py` | Linux and an NVIDIA GPU (MoGe-3 needs Triton). Tested on gc6 only. It downloads 1.4 GB of weights on the first start. |
+| Versions | `moge_server.py` has its own pins: torch 2.14.1 and MoGe commit `74fbce0`. Do not add MoGe to `server.py`: its pins (torch 2.11, transformers 5.5.3) must not change. |
+
+The dense depth server is optional. Without it, the app uses IDW and works as before.
+
+## 3. Start the servers
+
+Do these steps on a GPU node (the example is gc6). Use two GPUs: one for Molmo3, one for MoGe.
+
+1. Copy the project to the node:
+   ```bash
+   rsync -a --exclude .git --exclude results --exclude logs --exclude .DS_Store --exclude .claude ./ gc6:molmo3/
+   ```
+2. Start the dense depth server on GPU 1:
+   ```bash
+   ssh gc6 'cd ~/molmo3 && mkdir -p logs && tmux new -d -s moge \
+     "env -u LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES=1 PATH=\$HOME/.local/bin:\$PATH HF_HOME=/opt/dlami/nvme/molmo3-hf ./moge_server.py > logs/moge.log 2>&1"'
+   ```
+3. Start the Molmo3 server on GPU 0:
+   ```bash
+   ssh gc6 'cd ~/molmo3 && tmux new -d -s molmo3 \
+     "env -u LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES=0 PATH=\$HOME/.local/bin:\$PATH HF_HOME=/opt/dlami/nvme/molmo3-hf ./server.py > logs/server.log 2>&1"'
+   ```
+4. Wait for `Uvicorn running` in both logs (`logs/moge.log`, `logs/server.log`).
+5. Check the dense depth endpoint through `server.py`:
+   ```bash
+   ssh gc6 'cd ~/molmo3 && curl -s -F image=@test-images/sk_coffee.png http://127.0.0.1:8000/api/dense_depth | head -c 80'
+   ```
+   The first call takes about 10 s (kernel compile). Then each call takes about 0.1 s.
+6. On the workstation, start the tunnel:
+   ```bash
+   ssh -N -L 8000:127.0.0.1:8000 gc6
+   ```
+7. Open http://127.0.0.1:8000.
+
+If `moge_server.py` runs on another host or port, start `server.py` with `--moge-url http://HOST:PORT`.
+
+## 4. Use it in the app
+
+1. Upload one image.
+2. Set "Depth grid" (N). With dense depth, the grid only sets the scale factor and the holes; the shape comes from MoGe. The evaluation used 6.
+3. Click "Detect depth".
+4. Read the last line of the answer text. It tells you which surface is shown (see 6.1).
+5. Click "Overview" and drag to orbit. Click "Splats" to show the surface as Gaussian splats, and "Mesh" to go back.
+
+Grid cells where Molmo3 gave no depth stay holes. Pixels that MoGe masks (for example sky) are also holes.
+
+## 5. Before and after
+
+"Before" is IDW between the Molmo3 points (no dense depth server). "After" is the MoGe map × s. Each pair has the same image, grid and view.
+
+### 5.1 Coffee cup, splats (16×16 grid)
+
+| Before: IDW | After: dense depth × s |
+| --- | --- |
+| <img src="images/dense-coffee-splats-before.jpg" width="400" alt="IDW splats: the cup and the table form one bumpy sheet, broken into patches by the depth-break cut."> | <img src="images/dense-coffee-splats-after.jpg" width="400" alt="Dense splats: the cup and saucer stand on the table, with a clean gap behind the cup where it hides the table."> |
+
+Before, the cup and the table are one sheet, and the depth-break cut punches holes in the bumps between the grid points. After, the cup stands on the saucer, and the gap behind the cup is the part of the table that the cup hides.
+
+### 5.2 Coffee cup, mesh (16×16 grid)
+
+| Before: IDW | After: dense depth × s |
+| --- | --- |
+| <img src="images/dense-coffee-mesh-before.jpg" width="400" alt="IDW mesh: the cup rim is smeared back to the table in white streaks."> | <img src="images/dense-coffee-mesh-after.jpg" width="400" alt="Dense mesh: the cup has its real shape, but long triangles still join the cup rim to the table."> |
+
+The mesh gets the cup's real shape, but it still joins the cup to the table with long triangles. The mesh has no depth-break cut; only the splats do.
+
+### 5.3 Phone photo, splats (32×32 grid, the largest)
+
+| Before: IDW | After: dense depth × s |
+| --- | --- |
+| <img src="images/dense-phone-splats-before.jpg" width="400" alt="IDW splats of the kitchen counter: wavy ribbons, the toaster and the paper towel holder are not recognizable."> | <img src="images/dense-phone-splats-after.jpg" width="400" alt="Dense splats: a flat counter, a flat back wall, and the toaster, plate, jar and paper towel holder as separate shapes."> |
+
+Before, the counter and the wall are wavy ribbons. After, the counter and the wall are flat, and the toaster, the plate, the jar and the paper towel holder are separate shapes.
+
+### 5.4 Measured values
+
+| Image | Grid | Surface | Splats shown | Cut at depth breaks | Molmo3 time |
+| --- | --- | --- | --- | --- | --- |
+| `sk_coffee.png` | 6×6 | IDW | 85,491 | 12,813 (13%) | 10.6 s |
+| `sk_coffee.png` | 6×6 | dense × 0.91 | 92,872 | 5,432 (5.5%) | 10.5 s |
+| `sk_coffee.png` | 16×16 | IDW | 79,825 | 18,479 (19%) | 10.6 s |
+| `sk_coffee.png` | 16×16 | dense | 92,872 | 5,432 (5.5%) | 10.6 s |
+| `toast_bread_jam_wine.jpeg` | 32×32 | IDW | 99,273 | 10,887 (9.9%) | 36.3 s |
+| `toast_bread_jam_wine.jpeg` | 32×32 | dense | 105,815 | 4,345 (3.9%) | 35.6 s |
+
+The dense map takes about 0.1 s and runs while Molmo3 generates, so "Detect depth" takes the same time. With dense depth, the cut count does not depend on the grid: the cut tests the splat's angle to the view ray, and one scale factor does not change angles.
+
+## 6. Sample outputs
+
+### 6.1 Answer text after "Detect depth" (`sk_coffee.png`, 6×6)
+
+Before (no dense depth server):
+
+```text
+FoV 38.9° × 26.5° (<camera hfov=38.93 vfov=26.48/>)
+36/36 depth samples, 0.51–1.33 m
+Surface: IDW between the samples (dense depth: dense depth server not reachable at http://127.0.0.1:8001 (URLError))
+```
+
+After:
+
+```text
+FoV 38.9° × 26.5° (<camera hfov=38.93 vfov=26.48/>)
+36/36 depth samples, 0.51–1.33 m
+Surface: MoGe-3 L dense depth × 0.91 (scaled to the samples)
+```
+
+### 6.2 `POST /api/dense_depth`
+
+Request: one form field `image`. MoGe estimates the field of view (`hfov` in the answer).
+
+```json
+{"w": 384, "h": 256, "hfov": 60.3, "depth": "<base64: 384 × 256 float16, row-major, metres along the camera axis, 0 = no depth>"}
+```
+
+When `moge_server.py` is not running, the answer is still HTTP 200, so the browser logs no error:
+
+```json
+{"error": "dense depth server not reachable at http://127.0.0.1:8001 (URLError)"}
+```
+
+A bad image gives HTTP 400. An image over 25 MP gives HTTP 413, the same limit as `/api/generate`.
+
+### 6.3 Evaluation run (`tests/depth_eval.py`)
+
+```text
+  1/100 indoor  pts 36/36  11.7s  δ1: idw 0.88 moge 0.07 moge_s 0.93 oracle 0.96
+  3/100 indoor  pts 36/36  10.7s  δ1: idw 0.93 moge 0.04 moge_s 0.96 oracle 0.97
+ 90/100 outdoor pts 36/36  11.0s  δ1: idw 0.85 moge 0.70 moge_s 0.98 oracle 0.92
+```
+
+The summary (`results/depth-eval/summary-grid6.json`, all 100 frames):
+
+| Surface | δ1 | AbsRel | Fail (δ1 < 0.5) |
+| --- | --- | --- | --- |
+| IDW (before) | 0.609 | 0.501 | 32% |
+| MoGe-3 L alone | 0.527 | 0.296 | 48% |
+| MoGe-3 L × s (after) | 0.676 | 0.414 | 30% |
+| Oracle scale | 0.841 | 0.186 | 11% |
+
+δ1 is the share of pixels within ×1.25 of the true depth. Indoor and outdoor results: [LITERATURE.md, section 6](LITERATURE.md#6-result-of-step-1-diode-eval-2026-12-08).
+
+## 7. Run the evaluation
+
+The evaluation compares the surfaces against DIODE val (dense laser depth).
+
+1. Put DIODE val frames on the GPU node (`*_depth.npy`, `*_depth_mask.npy` and `.png` side by side, any subset). On gc6 a seeded subset of 50 indoor and 50 outdoor frames is at `/opt/dlami/nvme/diode`.
+2. Start both servers (section 3).
+3. Run on the node:
+   ```bash
+   tests/depth_eval.py --grid 6 --data /opt/dlami/nvme/diode
+   ```
+4. Read `results/depth-eval/rows-grid6.json` (one row per frame) and `summary-grid6.json`.
+
+It takes about 11 s per frame (the Molmo3 requests). A rerun skips the frames already in `rows-grid6.json`.
+
+## 8. Tests
+
+```bash
+tests/e2e.py            # passes with or without the dense depth server
+tests/e2e.py --dense    # also fails if there is no dense depth
+```
+
+## 9. Limits
+
+- Outdoors, Molmo3 sometimes gives a scale 2 to 3 times too large (far scenes). The one factor then makes the whole map too far. On average error outdoors, MoGe alone is better (AbsRel 0.371 against 0.642).
+- The mesh still joins objects to the background with long triangles. Use "Splats" to see the edges.
+- `moge_server.py` was tested on gc6 only. It was not tested on spark3 or on the Mac.
+- One stray far patch shows at the top right of the coffee image (5.2). It is not explained.
+
+## 10. Stop
+
+1. Press Ctrl-C in the tunnel terminal.
+2. Stop both servers:
+   ```bash
+   ssh gc6 'tmux kill-session -t moge; tmux kill-session -t molmo3'
+   ```

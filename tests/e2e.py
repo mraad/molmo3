@@ -12,7 +12,7 @@ Uploads the image, runs depth, 3D boxes (also in the 2D view), object depth, seg
 checks each result reached the scene and the distance labels, then tracks a point over the stereo pair (multi-view) and
 an object over the test clip (video), and saves screenshots.
 """
-import argparse, glob, os, re
+import argparse, base64, glob, os, re, struct
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
@@ -160,6 +160,25 @@ with sync_playwright() as p:
     assert pg.evaluate(COUNT, "ArrowHelper") == 1
     assert pg.evaluate("app.results.children.find(o=>o.type==='ArrowHelper').quaternion.x ** 2 + app.results.children.find(o=>o.type==='ArrowHelper').quaternion.z ** 2") > .99
     pg.unroute("**/api/generate")
+
+    # Dense depth, faked so it runs without moge_server.py: a 384x384 map (the real size) of 1.0 with a hole at the top left
+    # (map pixels 40-139). A coarser map hides the edge bug: mesh vertices must be finer than the map pixels.
+    # Molmo3 says 2 m at (.25,.25), inside the hole, and 4 m at (.75,.75): s = 4 / 1 from the one usable sample.
+    # The hole must stay a hole (catches a flipped row or column order), and every drawn mesh vertex must be at 4 m,
+    # also at the hole's edge, where a fallback to IDW (2..4 m) would make spikes.
+    fake = [0.0 if 40 <= i % 384 < 140 and 40 <= i // 384 < 140 else 1.0 for i in range(384 * 384)]
+    pg.route("**/api/dense_depth", lambda r: r.fulfill(json={
+        "w": 384, "h": 384, "hfov": 60, "depth": base64.b64encode(struct.pack(f"<{len(fake)}e", *fake)).decode()}))
+    reply([{"type": "points_3d", "coordinates": [dict(point, depth=2), {"x_norm": .75, "y_norm": .75, "depth": 4}]}])
+    run(None, done="Depth done", expect="dense depth × 4.00", screenshot=False)
+    assert pg.evaluate("[app.state.dense.s, app.depthAt(.25,.25), app.depthAt(.75,.75)]") == [4, None, 4], "dense map decode or scale"
+    assert pg.evaluate("""() => {
+      let mesh;
+      app.scene.traverse(o => { if (o.geometry?.type === 'PlaneGeometry' && o.geometry.parameters.widthSegments > 1) mesh = o.geometry });
+      const z = mesh.attributes.position.array;
+      return [...mesh.index.array].every(i => Math.abs(z[3 * i + 2] + 4) < 1e-5);
+    }"""), "a mesh vertex next to the dense-depth hole is not at the dense depth"
+    pg.unroute("**/api/generate"); pg.unroute("**/api/dense_depth")
 
     pg.click("#clearPts")
     click_at(.682, .210); click_at(.480, .360)

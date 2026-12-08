@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Local server for [allenai/Molmo3-8B](https://huggingface.co/allenai/Molmo3-8B) and Molmo3-4B plus a vanilla-JS Three.js app that shows their 2D/3D outputs around the model camera. Input: one image, 2–7 images (multi-view), or one video. Not a git repo. See `README.md` for the API and app tour.
+Local server for [allenai/Molmo3-8B](https://huggingface.co/allenai/Molmo3-8B) and Molmo3-4B plus a vanilla-JS Three.js app that shows their 2D/3D outputs around the model camera. Input: one image, 2–7 images (multi-view), or one video. See `README.md` for the API and app tour.
 
 ## Commands
 
@@ -48,7 +48,7 @@ tests/e2e.py IMAGE --url http://host:port/
 - Distance labels: `distLabel` gives a point overlay its `label`: the model's depth, else `~` + `depthAt` on image 1, else none. A 3D box center is labeled with its z. This is depth along the camera axis, not the straight-line distance.
 - Nothing resets when `#model` changes; FoV and depth from the other model stay until "Detect depth" runs again.
 - `showDoc` handles a new answer: it decodes the masks once and adopts the answer's camera if no FoV is known yet.
-- Dense depth: `detectDepth` also calls `fetchDense` (`/api/dense_depth` -> `server.py` -> `moge_server.py`, MoGe-3 L, float16 at 384 px). `state.dense = {w, h, map, s}` with s = median(Molmo3 depth / MoGe depth) at the samples; `interpolateDepth` returns the bilinear map × s, and `hasDepthCell` needs the Molmo3 grid cell and MoGe's mask. No sidecar or no overlap: `state.dense = null` and IDW, as before. The splat cut is scale-invariant, so s does not change the cut count.
+- Dense depth: `detectDepth` also calls `fetchDense` (`/api/dense_depth` -> `server.py` -> `moge_server.py`, MoGe-3 L, float16 at 384 px). `state.dense = {w, h, map, s}` with s = median(Molmo3 depth / MoGe depth) at the samples; `interpolateDepth` returns the bilinear map × s (`denseAt`; at a mask edge the nearest valid map pixel within 3 px, never IDW, which made spikes), and `hasDepthCell` needs the Molmo3 grid cell and MoGe's mask. No sidecar or no overlap: `state.dense = null` and IDW, as before. The splat cut is scale-invariant, so s does not change the cut count.
 - `rebuildScene` runs whenever depth or FoV changes. It rebuilds the camera, the frustum and the depth surface (and, when "Splats" is on, `buildSplats`: one Spark Gaussian per sample of image 1 at the surface depth; splats stretched > `SPLAT_MAX_STRETCH` along the view ray are cut at depth breaks; `state.splats` holds `count` and `cut`), then calls `placeResults`.
 - `placeResults` (sync) rebuilds the 3D results, the 2D overlays and the answer text from `state.doc`. Placement belongs here, so results follow depth and FoV changes. Only view-0 results of an image upload go into the 3D scene.
 - The "2D image" toggle shows `#flat`, a large copy of `#preview` made at the end of `redraw()`. 3D boxes reach 2D as `segs` overlays (edges projected with `project()`, the inverse of `unproject`).
