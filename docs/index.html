@@ -712,6 +712,16 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 </table>
 <p>The scaled map is better indoors. Outdoors, Molmo3 sometimes gives a scale that is 2 to 3 times too large. Full table: <code>docs/LITERATURE.md</code> section 6. Setup, use and before/after pictures: <code>docs/DENSE_DEPTH.md</code>.</p>
 
+<h3 id="res-depth-input">7.6 The MoGe map as a second image</h3>
+<p>The Molmo3 paper describes a depth-map input layer. The released weights do not have it. As a workaround test, <code>tests/depth_input_eval.py</code> sends the MoGe-3 map as Image 2, drawn in grey or in colour, and asks for the depth at the same 6×6 points. Molmo3 was not trained for this input. Measured on 2026-12-08 on gc6: the same 100 DIODE frames, 8B. δ1 is the share of points within ×1.25 of the true depth.</p>
+<table>
+  <tr><th>Method</th><th>δ1, all</th><th>δ1, indoor</th><th>δ1, outdoor</th></tr>
+  <tr><td>Molmo3, image alone</td><td class="n">0.668</td><td class="n">0.762</td><td class="n">0.568</td></tr>
+  <tr><td>Molmo3 + colour depth picture</td><td class="n">0.689</td><td class="n">0.808</td><td class="n">0.562</td></tr>
+  <tr><td>MoGe-3 L × scale from the Molmo3 points (the app)</td><td class="n">0.685</td><td class="n">0.772</td><td class="n">0.592</td></tr>
+</table>
+<p>The gain is not clear overall. On 2 outdoor frames the picture gave no answers at all. The result is equal to the app's method, which needs no second image. Thus the app does not use the picture. Full table: <code>docs/LITERATURE.md</code> section 7.</p>
+
 <h2 id="troubleshooting">8. Troubleshooting</h2>
 <table>
   <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
@@ -783,6 +793,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td><code>results/4B/</code></td><td>4B answers (<code>MODEL=4B ./smoke.sh</code>) and 4B screenshots (<code>tests/e2e.py --model 4B</code>).</td></tr>
   <tr><td><code>moge_server.py</code></td><td>Optional dense depth server (MoGe-3 L, port 8001). <code>server.py</code> forwards <code>/api/dense_depth</code> to it.</td></tr>
   <tr><td><code>tests/depth_eval.py</code></td><td>Dense depth against DIODE ground truth (see <a href="#res-dense">7.5</a>).</td></tr>
+  <tr><td><code>tests/depth_input_eval.py</code></td><td>Molmo3 point depth with the MoGe map as a second image, against DIODE (see <a href="#res-depth-input">7.6</a>).</td></tr>
   <tr><td><code>tests/bench_depth.py</code></td><td>Batch and multi-GPU benchmark of the depth grid (see <a href="#res-batch">7.4</a>). It needs no server.</td></tr>
   <tr><td><code>results/gc6/</code></td><td>8B and 4B (<code>results/gc6/4B/</code>) answers of the gc6 smoke test on 2026-12-07.</td></tr>
   <tr><td><code>results/m4max/</code></td><td>Answers and screenshots of the M4 Max run on 2026-12-06.</td></tr>
