@@ -88,4 +88,4 @@ was multi-view pointing (photo + other views of the same scene). No clip shows v
 - [x] App, only if MoGe x s beats IDW: after "Detect depth" fetch the dense map; `interpolateDepth` samples it bilinearly x s,
       `hasDepthCell` uses the MoGe mask; IDW stays the fallback; s recomputed when depth samples change
 - [x] e2e: dense depth step; recheck the 16x16 splat overview + cut %; maximum input: 10 MP street photo and phone photo
-- [ ] Docs (README, CLAUDE.md, docs/index.html), stop gc6 tmux jobs and tunnels
+- [x] Docs (README, CLAUDE.md, docs/index.html), stop gc6 tmux jobs and tunnels
