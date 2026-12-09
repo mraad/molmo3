@@ -59,7 +59,13 @@ separate uv script because MoGe-3 needs torch 2.14.1 and `server.py`'s pins must
 env -u LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES=1 HF_HOME=/opt/dlami/nvme/molmo3-hf ./moge_server.py   # gc6; first call ~10 s, then ~0.1 s
 tests/e2e.py --dense            # also requires dense depth
 tests/depth_eval.py --grid 6    # DIODE val: IDW vs MoGe vs MoGe scaled to Molmo3 -> results/depth-eval/
+tests/depth_input_eval.py       # DIODE val: Molmo3 point depth with the MoGe map as a 2nd image -> results/depth-input-eval/
 ```
+
+`tests/depth_input_eval.py` is an experiment, not an app feature. Molmo3's own depth-input layer is not in the released
+weights, so the script draws the MoGe map as a picture (grey and colour) and sends it as Image 2. On 100 DIODE frames it
+gave no clear gain over the image alone and equalled MoGe × s, so the app does not use it (`docs/LITERATURE.md` 7).
+A rerun skips frames already in `rows-<model>-grid<N>.json`; with every frame done it only rewrites the summary.
 
 ## Other GPU nodes
 
