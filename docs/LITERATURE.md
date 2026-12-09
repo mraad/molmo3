@@ -132,6 +132,11 @@ of the per-frame median AbsRel. 97 frames have a score. Raw rows: `results/depth
 - Overall the gain is not clear: +0.021 δ1 for the colour picture, 95% interval −0.015 to +0.056 (bootstrap over frames).
   37 frames are better, 19 worse, 41 the same.
 - Indoors there is a small gain: +0.046 δ1 (interval +0.007 to +0.089). Outdoors there is none (−0.007).
+- On 2 of 50 outdoor frames (00022, 00024), neither picture condition returned a depth for an image-1 point, while the
+  image alone answered all 36. The cause was not checked. The table covers the 97 frames where every condition answered
+  (a third outdoor frame, 00023 290, had too few answers in every condition). Counted as failures, these two frames would
+  lower the picture rows further. Over all 100 frames the picture conditions answered fewer points: 96.5% (grey) and
+  96.7% (colour) against 98.5% for the image alone.
 - Molmo3 does not read the picture much. The median distance between its answers and the MoGe map changes from 37% to 32%.
 - The result equals MoGe × s (0.689 against 0.685), which needs no second Molmo3 request with a second image.
 - Decision: not added to the app. The real depth-input layer stays the open step.

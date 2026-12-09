@@ -30,7 +30,8 @@
    "rgb": 1.0,
    "gray": 1.0,
    "turbo": 1.0
-  }
+  },
+  "unscored_frames": []
  },
  "outdoor": {
   "n": 47,
@@ -60,10 +61,15 @@
    "turbo": 0.325
   },
   "answered": {
-   "rgb": 0.983,
-   "gray": 0.986,
-   "turbo": 0.99
-  }
+   "rgb": 0.971,
+   "gray": 0.93,
+   "turbo": 0.933
+  },
+  "unscored_frames": [
+   "00022_00193_outdoor_320_020_depth.npy",
+   "00023_00198_outdoor_290_020_depth.npy",
+   "00024_00202_outdoor_130_040_depth.npy"
+  ]
  },
  "all": {
   "n": 97,
@@ -93,9 +99,14 @@
    "turbo": 0.32
   },
   "answered": {
-   "rgb": 0.992,
-   "gray": 0.993,
-   "turbo": 0.995
-  }
+   "rgb": 0.985,
+   "gray": 0.965,
+   "turbo": 0.967
+  },
+  "unscored_frames": [
+   "00022_00193_outdoor_320_020_depth.npy",
+   "00023_00198_outdoor_290_020_depth.npy",
+   "00024_00202_outdoor_130_040_depth.npy"
+  ]
  }
 }

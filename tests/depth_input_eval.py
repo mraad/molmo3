@@ -76,6 +76,9 @@ def frame(path):
     row = {"frame": os.path.basename(path), "scene": "indoor" if "/indoors/" in path else "outdoor"}
     ans = {"rgb": ask([png], PROMPT, grid)}
     for kind in ("gray", "turbo"):
+        if not (dmap > 0).any():  # MoGe found no depth: nothing to draw, so the frame cannot be scored
+            ans[kind] = {}
+            continue
         pic, near, far = picture(dmap, kind)
         ans[kind] = ask([png, pic], f"Image 2 is a depth map of Image 1: {LEGEND[kind].format(near=near, far=far)}, on a log scale. "
                         + PROMPT, grid)
@@ -102,7 +105,10 @@ def summary(rows):
         if grp:
             out[scene] = {"n": len(grp), **{k: {m: round(statistics.mean(r[k][m] for r in grp), 3) for m in ("delta1", "abs_rel")} for k in METHODS},
                           "follow": {k: round(statistics.median(r["follow"][k] for r in grp), 3) for k in ("rgb", "gray", "turbo")},
-                          "answered": {k: round(statistics.mean(r["answered"][k] for r in grp) / a.grid ** 2, 3) for k in ("rgb", "gray", "turbo")}}
+                          # over every attempted frame, so frames a condition did not answer count against it
+                          "answered": {k: round(statistics.mean(r["answered"][k] for r in rows if scene in ("all", r["scene"])) / a.grid ** 2, 3)
+                                       for k in ("rgb", "gray", "turbo")},
+                          "unscored_frames": [r["frame"] for r in rows if "rgb" not in r and scene in ("all", r["scene"])]}
     return out
 
 
@@ -122,7 +128,8 @@ for i, p in enumerate(paths):
         continue
     r = frame(p)
     rows.append(r)
-    json.dump(rows, open(rows_path, "w"), indent=1)
+    json.dump(rows, open(rows_path + ".tmp", "w"), indent=1)
+    os.replace(rows_path + ".tmp", rows_path)  # a stop mid-write leaves the old checkpoint, not a truncated one
     print(f"{i + 1:3d}/{len(paths)} {r['scene']:7s} pts {r['points']:2d}  δ1: " + " ".join(f"{k} {r[k]['delta1']:.2f}" for k in METHODS if k in r), flush=True)
 s = summary(rows)
 json.dump(s, open(os.path.join(a.out, f"summary-{a.model}-grid{a.grid}.json"), "w"), indent=1)
