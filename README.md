@@ -4,29 +4,29 @@ Runs [allenai/Molmo3-8B](https://huggingface.co/allenai/Molmo3-8B) and [allenai/
 locally and shows their 2D/3D outputs in a Three.js scene. Input: one image, 2–7 images of one scene (multi-view), or one video.
 Full documentation: `docs/index.html`. [User guide with examples](docs/USER_GUIDE.md). [Check toaster instructions on a phone photo](docs/PHONE_PHOTO.md). [Literature review and next steps](docs/LITERATURE.md). [Dense depth: setup, use, before and after](docs/DENSE_DEPTH.md). Model background: the Ai2 blog post [Molmo 3](https://allenai.org/blog/molmo3).
 
-## GPU node (spark3)
+## GPU node (spark-c)
 
-`spark3` (DGX Spark, GB10, CUDA 13) serves the model and the app; open it through an SSH tunnel:
+`spark-c` (DGX Spark, GB10, CUDA 13) serves the model and the app; open it through an SSH tunnel:
 
 ```bash
-rsync -a --exclude .git --exclude results --exclude .DS_Store --exclude .claude ./ spark3:GWorkspace/molmo3/
-ssh spark3 'cd ~/GWorkspace/molmo3 && mkdir -p logs && tmux new-session -d -s molmo3 \
+rsync -a --exclude .git --exclude results --exclude .DS_Store --exclude .claude ./ spark-c:GWorkspace/molmo3/
+ssh spark-c 'cd ~/GWorkspace/molmo3 && mkdir -p logs && tmux new-session -d -s molmo3 \
   "PATH=\$HOME/.local/bin:\$PATH HF_MODULES_CACHE=\$HOME/GWorkspace/molmo3/.hf_modules ./server.py 2>&1 | tee logs/server.log"'
-ssh -N -L 8000:127.0.0.1:8000 spark3   # then open http://127.0.0.1:8000; smoke.sh and tests/e2e.py work unchanged
-ssh spark3 tmux kill-session -t molmo3 # stop
+ssh -N -L 8000:127.0.0.1:8000 spark-c   # then open http://127.0.0.1:8000; smoke.sh and tests/e2e.py work unchanged
+ssh spark-c tmux kill-session -t molmo3 # stop
 ```
 
 `HF_MODULES_CACHE` is needed there because `~/.cache/huggingface/modules` belongs to root on that node.
 To download the 4B weights (19.5 GB) ahead of the first 4B request, start once with `./server.py --model 4B`, wait for `loaded in`, and restart.
-The server serves spark3's copy of `static/`, so rsync again after every edit. spark3 has no ffmpeg; make test clips on the Mac.
+The server serves spark-c's copy of `static/`, so rsync again after every edit. spark-c has no ffmpeg; make test clips on the Mac.
 
 ## Mac or NVIDIA?
 
 Either. The server picks CUDA, then Apple MPS, then CPU. On an M4 Max (128 GB) it runs in bf16 on MPS
 (about 17 GB of weights in memory; the fp32 download is 35 GB). Short grounding answers take 2–8 s; a
 caption takes about 13 s; one depth pass over an 8×8 grid takes about 67 s (≈12 tokens per point).
-4B is about 10 GB in bf16 (19.5 GB download) and took 0.6–0.7 of the 8B time on spark3. With both loaded: about 27 GB.
-Both checkpoints passed the multi-view and video smoke tests on spark3 and gc6 with CUDA.
+4B is about 10 GB in bf16 (19.5 GB download) and took 0.6–0.7 of the 8B time on spark-c. With both loaded: about 27 GB.
+Both checkpoints passed the multi-view and video smoke tests on spark-c and gpu-c with CUDA.
 
 Versions matter. `server.py` pins `transformers==5.5.3` and `torch 2.11` (the versions the card tested).
 With transformers 5.26 the model loads but every answer decodes as `< 9 9 9 ...`, on MPS and CPU alike.
@@ -56,7 +56,7 @@ Step-by-step setup, use, and before/after results: [`docs/DENSE_DEPTH.md`](docs/
 separate uv script because MoGe-3 needs torch 2.14.1 and `server.py`'s pins must not move. Run it on another GPU of the same node:
 
 ```bash
-env -u LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES=1 HF_HOME=/opt/dlami/nvme/molmo3-hf ./moge_server.py   # gc6; first call ~10 s, then ~0.1 s
+env -u LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES=1 HF_HOME=/opt/dlami/nvme/molmo3-hf ./moge_server.py   # gpu-c; first call ~10 s, then ~0.1 s
 tests/e2e.py --dense            # also requires dense depth
 tests/depth_eval.py --grid 6    # DIODE val: IDW vs MoGe vs MoGe scaled to Molmo3 -> results/depth-eval/
 tests/depth_input_eval.py       # DIODE val: Molmo3 point depth with the MoGe map as a 2nd image -> results/depth-input-eval/
@@ -67,9 +67,15 @@ weights, so the script draws the MoGe map as a picture (grey and colour) and sen
 gave no clear gain over the image alone and equalled MoGe × s, so the app does not use it (`docs/LITERATURE.md` 7).
 A rerun skips frames already in `rows-<model>-grid<N>.json`; with every frame done it only rewrites the summary.
 
+`pointdit_server.py` (ports 8002/8003) serves PointDiT-L or -H, a DINOv3-based point-map model, with the same `POST /depth`
+contract but **relative** depth (`"relative": true`: fit a·map + b, not one scale). It needs a `../pointdit` checkout with
+the gated DINOv3 weights. It is an evaluation tool, not an app feature: with `tests/depth_eval.py --dense
+moge=…,pditL=…,pditH=…` on 100 DIODE frames it tied MoGe × s indoors and was worse outdoors, on spark-c and gpu-b
+(`docs/LITERATURE.md` 8, setup in `docs/DENSE_DEPTH.md` 11). Molmo3's scale, not the dense model, limits the result.
+
 ## Other GPU nodes
 
-On the AWS nodes `gc1`/`gc6` (x86_64, RTX PRO 6000) start the server with `env -u LD_LIBRARY_PATH` (else `import torch` hangs at `cannot load symbol cublasLtGetVersion`) and `HF_HOME=/opt/dlami/nvme/molmo3-hf`. Smoke-test a second node through another port: `URL=http://127.0.0.1:8001/api/generate OUT=results/gc6 ./smoke.sh`. `tests/bench_depth.py` measures the depth grid batched and on several GPUs (no server needed). Steps and results: `docs/index.html` 4.5 and 7.4.
+On the AWS nodes `gpu-a`/`gpu-b`/`gpu-c` (x86_64, RTX PRO 6000) start the server with `env -u LD_LIBRARY_PATH` (else `import torch` hangs at `cannot load symbol cublasLtGetVersion`) and `HF_HOME=/opt/dlami/nvme/molmo3-hf`. Smoke-test a second node through another port: `URL=http://127.0.0.1:8001/api/generate OUT=results/gpu-c ./smoke.sh`. `tests/bench_depth.py` measures the depth grid batched and on several GPUs (no server needed). Steps and results: `docs/index.html` 4.5 and 7.4.
 
 ## API
 
@@ -96,7 +102,7 @@ also has `mask_png` (data URLs). The server decodes `<dopoints>` tags into `dopo
 - **Depth.** Grid cells with invalid or missing depth remain holes in the surface and have no estimated distance.
 - **Model.** The "Model" list picks 8B or 4B per request; the status line names the model that answered. Switching
   resets nothing (FoV, depth and the last answer stay), so run "Detect depth" again to get the other model's depth.
-- **Seven-view accuracy.** Both checkpoints accepted seven images on spark3. On repeated or similar views, a numbered answer line can point into a different image. The overlay follows the decoded image index.
+- **Seven-view accuracy.** Both checkpoints accepted seven images on spark-c. On repeated or similar views, a numbered answer line can point into a different image. The overlay follows the decoded image index.
 - **Several views.** Choose 2–7 images together. A view list appears above the preview. Image 1 owns the 3D scene,
   FoV and depth; the other images show in the 2D view only. "Multi-view point": click a point in image 1, and the model
   marks it in every image where it is visible (`Track this point from Image 1 through all {n} images: {points}`).

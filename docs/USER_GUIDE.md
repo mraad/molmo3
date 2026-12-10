@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-08
 
-This guide tells you how to use the app, with examples. Every example result comes from a recorded run on spark3 (`results/*.json` or the browser test), unless the example says otherwise. For install details, the API and the full reference, see [`docs/index.html`](index.html).
+This guide tells you how to use the app, with examples. Every example result comes from a recorded run on spark-c (`results/*.json` or the browser test), unless the example says otherwise. For install details, the API and the full reference, see [`docs/index.html`](index.html).
 
 For sharper depth with the optional dense depth server, see [Dense depth and splats](DENSE_DEPTH.md). For the phone photograph, use [Check toaster instructions on a phone photo](PHONE_PHOTO.md). It includes the reference procedure, the orientation check, and the measured results from both checkpoints.
 
@@ -18,20 +18,20 @@ For sharper depth with the optional dense depth server, see [Dense depth and spl
 
 ## 1. Start the app
 
-The server runs on the GPU node `spark3`. Your workstation opens the app through an SSH tunnel.
+The server runs on the GPU node `spark-c`. Your workstation opens the app through an SSH tunnel.
 
-1. Start the server on spark3 (README, section "GPU node (spark3)").
+1. Start the server on spark-c (README, section "GPU node (spark-c)").
 2. Wait for the log line `loaded in <N>s` in `logs/server.log`.
 3. On the workstation, start the tunnel:
    ```bash
-   ssh -N -L 8000:127.0.0.1:8000 spark3
+   ssh -N -L 8000:127.0.0.1:8000 spark-c
    ```
 4. Open http://127.0.0.1:8000 in the browser.
 
 To stop the session:
 
 1. Press Ctrl-C in the tunnel terminal.
-2. Run `ssh spark3 tmux send-keys -t molmo3: C-c` on the workstation.
+2. Run `ssh spark-c tmux send-keys -t molmo3: C-c` on the workstation.
 
 ## 2. The screen
 
@@ -118,7 +118,7 @@ For an optional depth surface:
 
 The app interpolates valid samples. Cells with invalid or missing samples remain empty. If the dense depth server runs, the surface comes from a dense depth map scaled to the samples instead, and the last line of the answer says "Surface: MoGe-3 L dense depth × s". See [Dense depth and splats](DENSE_DEPTH.md).
 
-Detect depth is slow on spark3: about 1.1 s per grid point with 8B, 0.7 s with 4B. A 6×6 grid took 42 s with 8B. The default grid is 8×8. The range is 2×2 to 32×32. The progress count is an estimate. The final count includes only valid depth samples. The server runs a large grid as batched chunks of up to 36 points: on gc6, a 16×16 grid (256 points) took 12 s and a 32×32 grid (1024 points) took 39 s. While it runs, a progress bar below the status fills, and the status counts the points:
+Detect depth is slow on spark-c: about 1.1 s per grid point with 8B, 0.7 s with 4B. A 6×6 grid took 42 s with 8B. The default grid is 8×8. The range is 2×2 to 32×32. The progress count is an estimate. The final count includes only valid depth samples. The server runs a large grid as batched chunks of up to 36 points: on gpu-c, a 16×16 grid (256 points) took 12 s and a 32×32 grid (1024 points) took 39 s. While it runs, a progress bar below the status fills, and the status counts the points:
 
 <img src="images/depth-progress.jpg" width="420" alt="The depth controls during Detect depth: the status reads 'Detecting depth: 17 of 36 points…' above a half-full blue progress bar.">
 
@@ -267,9 +267,9 @@ For a path without specified endpoints, omit steps 5 and 6. The preset requests 
 
 The answer box renders Markdown lists, emphasis, and headings. A colored dot beside a Point or DoPoints phrase matches the color of its image markers. DoPoints numbers the steps. A magenta arrow indicates a valid motion direction. Step order alone supplies no trajectory.
 
-<img src="images/phone-toaster-spark3.jpg" width="680" alt="Numbered DoPoints results on the upright toaster photograph in the large 2D view.">
+<img src="images/phone-toaster-spark-c.jpg" width="680" alt="Numbered DoPoints results on the upright toaster photograph in the large 2D view.">
 
-*Figure 3. Both spark3 models marked the silver knob for the final toaster instruction. The black lever above it starts the toaster. Matching colors establish the link between text and image. Verify each location visually.*
+*Figure 3. Both spark-c models marked the silver knob for the final toaster instruction. The black lever above it starts the toaster. Matching colors establish the link between text and image. Verify each location visually.*
 
 Open **Raw JSON** to inspect the last response. The app replaces the encoded mask image with `[png]` in this display.
 
@@ -301,7 +301,7 @@ Recorded differences on `sk_coffee.png`:
 | Cup box center, own camera (m) | 1.06 | 1.09 |
 | Multi-view point in image 2 | 0.652, 0.31 | 0.652, 0.31 |
 
-On spark3, 4B typically takes about 0.6 to 0.7 of the 8B time. Nobody measured which model is nearer to the truth. To compare depth, run **Detect depth** again after you change the model.
+On spark-c, 4B typically takes about 0.6 to 0.7 of the 8B time. Nobody measured which model is nearer to the truth. To compare depth, run **Detect depth** again after you change the model.
 
 ## 6. Tips
 
@@ -310,7 +310,7 @@ On spark3, 4B typically takes about 0.6 to 0.7 of the 8B time. Nobody measured w
 - **Camera view** lines up the 3D scene with the photo. **Overview** shows the scene from outside. Drag to turn, scroll to zoom.
 - **Wireframe** shows the triangle grid of the depth surface. Use it to check where points and boxes sit.
 - You can edit the prompt. `{points}` marks where your clicks go.
-- Many short answers take 1 to 3 s on spark3. A caption takes about 15 s.
+- Many short answers take 1 to 3 s on spark-c. A caption takes about 15 s.
 - One request runs at a time. A second request waits for the first.
 
 ## 7. If something goes wrong
@@ -325,8 +325,8 @@ On spark3, 4B typically takes about 0.6 to 0.7 of the 8B time. Nobody measured w
 | No result shows after a video or multi-view task | Select the frame or image named in the answer box. |
 | A point has no distance label | Run Detect depth, or use "Depth of object". |
 | The answer starts with "Assumed FoV" | Run "Camera field of view". Examine Raw JSON. |
-| A new button or task is missing | spark3 serves an old copy of the app. Copy the project again and reload. |
-| "Connection refused" | Start the tunnel. Examine `logs/server.log` on spark3. |
+| A new button or task is missing | spark-c serves an old copy of the app. Copy the project again and reload. |
+| "Connection refused" | Start the tunnel. Examine `logs/server.log` on spark-c. |
 | Blank 3D scene | The browser cannot reach `cdn.jsdelivr.net` (Three.js). |
 
 For the full list, see [Troubleshooting](index.html#troubleshooting).

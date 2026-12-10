@@ -9,6 +9,9 @@ Review date: 2026-12-08. Scope: work that could improve the path "Molmo3 depth a
 - The two are complementary: use a dense model for the shape and Molmo3's points for the scale.
 - Scale is the bottleneck on both sides. Molmo3's relative depth is good, but its scale drifts on new sources (section 4). A sharper dense model does not fix that.
 - Molmo3 can also take a metric depth map as input (section 4). The pinned Hugging Face code does not expose it, and it is not tested here.
+- A newer dense model does not help either (section 8, 2026-12-10). PointDiT (ICML 2026, DINOv3 encoder) fitted to the
+  same Molmo3 points ties MoGe-3 L × s indoors and is worse outdoors, on two machines. With the right scale both models
+  are good (δ1 0.83–0.84); fitted to Molmo3's 36 points both drop to δ1 0.66–0.68. The points, not the model, set the ceiling.
 
 Papers marked *(title only)* were seen only as a title or in a reference list. Their content is not checked.
 
@@ -90,10 +93,12 @@ Other vision-language models that give depth:
    [GitHub repository](https://github.com/allenai/molmo3) says "Code coming soon". The risk when it comes: Molmo3 may only
    repeat MoGe's scale error.
 7. **Depth Anything 3 for several views or a video**, only if 3D is wanted there.
+8. **A DINOv3-based dense model instead of MoGe-3 (DINOv2).** PointDiT-L and PointDiT-H as a sidecar, scored with the
+   same Molmo3 points. Done: section 8. Not adopted.
 
 ## 6. Result of step 1: DIODE eval (2026-12-08)
 
-`tests/depth_eval.py` on gc6: 100 DIODE val frames (seeded, 50 indoor and 50 outdoor), Molmo3-8B 6×6 grid (with the FoV
+`tests/depth_eval.py` on gpu-c: 100 DIODE val frames (seeded, 50 indoor and 50 outdoor), Molmo3-8B 6×6 grid (with the FoV
 request, as in the app), MoGe-3 L through `moge_server.py`. Scored on the pixels every method covers. δ1 = share of pixels
 within ×1.25 of the truth (higher is better). Fail = δ1 < 0.5. Raw rows: `results/depth-eval/`.
 
@@ -115,7 +120,7 @@ within ×1.25 of the truth (higher is better). Fail = δ1 < 0.5. Raw rows: `resu
 
 ## 7. Result: the MoGe map as a second image (2026-12-08)
 
-A workaround test for step 6, because the real depth-input layer is not released. `tests/depth_input_eval.py` on gc6: the
+A workaround test for step 6, because the real depth-input layer is not released. `tests/depth_input_eval.py` on gpu-c: the
 same 100 DIODE frames, Molmo3-8B, the same 6×6 points asked three times: the image alone, and the image plus the MoGe-3 map
 drawn as a grey or a colour (turbo) picture, with the near and far distance given in the prompt. Molmo3 was not trained
 for this. Scored at the points (not the pixels, so the numbers differ from section 6): mean δ1 per frame and the mean
@@ -141,6 +146,164 @@ of the per-frame median AbsRel. 97 frames have a score. Raw rows: `results/depth
 - The result equals MoGe × s (0.689 against 0.685), which needs no second Molmo3 request with a second image.
 - Decision: not added to the app. The real depth-input layer stays the open step.
 
+## 8. Result: PointDiT (DINOv3) as the dense model (2026-12-10)
+
+**Question.** Both dense models tried so far (MoGe-3 here, DA3 in Apollo-Spatial-VLM) use a DINOv2 encoder. Molmo3's own
+encoder is SigLIP2, so DINOv3 can enter only through the dense-depth sidecar. Does a DINOv3-based dense model, fitted to the
+same Molmo3 points, give a better surface than MoGe-3 L × s?
+
+**Model.** [PointDiT](https://github.com/google-research/pointdit) (Xu et al., ICML 2026,
+[arXiv 2607.02515](https://arxiv.org/abs/2607.02515); Apache-2.0 code, weights on Hugging Face `haofeixu/pointdit`): a plain ViT that denoises a per-pixel 3D point map, conditioned on a frozen DINOv3 encoder. Two sizes
+were tried, both the 512×512 "mixdata" checkpoints with 3 Euler steps:
+
+| | PointDiT-L | PointDiT-H |
+| --- | --- | --- |
+| Diffusion transformer | 463M parameters | 959M |
+| DINOv3 encoder (frozen) | ViT-L/16, 308M | ViT-H+/16, 847M |
+| Paper benchmark (7 datasets, ×100) | Rel_p 4.85, Rel_d 3.09 | Rel_p 4.39, Rel_d 2.75 |
+
+The DINOv3 weights are gated (DINOv3 License: no redistribution; ITAR, military and warfare uses are prohibited). They stay on
+the GPU nodes in the PointDiT checkout, never in this repository.
+
+**Output is relative.** PointDiT predicts a point map centred on its mean point and divided by the mean distance (OpenCV
+frame: x right, y down, z forward; only its .ply export flips y and z). So true depth = a·z + b with unknown a > 0 **and** b.
+`pointdit_server.py` sends z shifted to stay > 0 (0 still means "no depth"), sky as 0, and `"relative": true`. One scale
+factor is not enough for such a map; the evaluation therefore adds a robust affine fit.
+
+**Method.** `tests/depth_eval.py --dense moge=…,pditL=…,pditH=…` on the same 100 DIODE val frames as section 6 (50 indoor,
+50 outdoor), Molmo3-8B 6×6 grid with the FoV request. The three sidecars are queried directly with the same image bytes, so
+all maps share one set of Molmo3 points per frame. Scored on the pixels every method covers (DIODE valid ∩ every map valid
+∩ grid cells with a Molmo3 depth; mean 687k pixels per frame). Rows, for each map:
+
+- `_s`: one scale s = median(Molmo3 depth / map) at the Molmo3 points (what the app does).
+- `_ab`: a·map + b, an L1 fit (iteratively reweighted least squares) to the Molmo3 points; a single scale if the fit is
+  not increasing.
+- `_oracle_s`, `_oracle_ab`: the best single scale (median ratio) and the least-squares affine fit to the ground truth.
+
+The whole run was done twice, on two different machines (see "Two machines" below). Raw rows, summaries and logs:
+`results/depth-eval-pointdit/gpu-b/` and `results/depth-eval-pointdit/spark-c/`.
+
+### 8.1 Results (gpu-b, all 100 frames)
+
+| Surface | All δ1 | All AbsRel | All fail | Indoor δ1 | Indoor AbsRel | Outdoor δ1 | Outdoor AbsRel |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Molmo3 points + IDW | 0.609 | 0.501 | 32% | 0.714 | 0.217 | 0.504 | 0.785 |
+| MoGe-3 L alone (metric) | 0.529 | **0.294** | 48% | 0.487 | 0.220 | 0.571 | **0.369** |
+| **MoGe-3 L × s (the app today)** | **0.677** | 0.413 | **29%** | 0.777 | 0.186 | **0.577** | 0.639 |
+| MoGe-3 L, affine fit | 0.665 | 0.415 | 30% | 0.776 | 0.181 | 0.554 | 0.650 |
+| PointDiT-L × s | 0.500 | 0.503 | 54% | 0.547 | 0.298 | 0.453 | 0.707 |
+| PointDiT-L, affine fit | 0.665 | 0.430 | 31% | **0.778** | 0.182 | 0.552 | 0.679 |
+| PointDiT-H × s | 0.489 | 0.504 | 54% | 0.531 | 0.304 | 0.446 | 0.704 |
+| PointDiT-H, affine fit | 0.673 | 0.429 | 30% | **0.778** | **0.181** | 0.567 | 0.676 |
+| Oracle: MoGe-3 L, best scale | 0.844 | 0.184 | 11% | 0.945 | 0.067 | 0.743 | 0.300 |
+| Oracle: MoGe-3 L, best affine | 0.835 | 0.182 | 12% | 0.941 | 0.053 | 0.729 | 0.312 |
+| Oracle: PointDiT-L, best affine | 0.832 | 0.212 | 15% | 0.950 | 0.056 | 0.714 | 0.368 |
+| Oracle: PointDiT-H, best affine | 0.835 | 0.206 | 12% | 0.946 | 0.053 | 0.724 | 0.359 |
+
+The same run on spark-c (all 100 frames), main rows:
+
+| Surface | All δ1 | All AbsRel | All fail | Indoor δ1 | Indoor AbsRel | Outdoor δ1 | Outdoor AbsRel |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Molmo3 points + IDW | 0.609 | 0.502 | 32% | 0.714 | 0.218 | 0.503 | 0.787 |
+| **MoGe-3 L × s** | **0.677** | **0.412** | **29%** | **0.778** | 0.186 | **0.576** | **0.639** |
+| MoGe-3 L, affine fit | 0.664 | 0.417 | 31% | 0.777 | 0.181 | 0.552 | 0.652 |
+| PointDiT-L, affine fit | 0.668 | 0.420 | 31% | **0.778** | **0.181** | 0.557 | 0.659 |
+| PointDiT-H, affine fit | 0.669 | 0.430 | 29% | 0.772 | 0.182 | 0.567 | 0.677 |
+
+Paired differences per frame (95% bootstrap interval over frames, 2000 resamples; positive δ1 = first surface better):
+
+| Comparison | Machine | All δ1 | Better / worse / same | All AbsRel | Outdoor AbsRel |
+| --- | --- | --- | --- | --- | --- |
+| PointDiT-L affine − MoGe × s | gpu-b | −0.011 (−0.035 … +0.010) | 37 / 60 / 3 | +0.018 (−0.004 … +0.038) | +0.040 (+0.004 … +0.076) |
+| PointDiT-L affine − MoGe × s | spark-c | −0.009 (−0.033 … +0.014) | 40 / 57 / 3 | +0.007 (−0.018 … +0.031) | +0.020 (−0.031 … +0.064) |
+| PointDiT-H affine − MoGe × s | gpu-b | −0.004 (−0.023 … +0.017) | 38 / 59 / 3 | +0.016 (−0.005 … +0.038) | +0.037 (−0.002 … +0.077) |
+| PointDiT-H affine − MoGe × s | spark-c | −0.007 (−0.025 … +0.012) | 38 / 59 / 3 | +0.017 (−0.004 … +0.040) | +0.039 (−0.000 … +0.079) |
+| PointDiT-L affine − MoGe affine | gpu-b | +0.000 (−0.018 … +0.020) | 49 / 47 / 4 | +0.015 (−0.004 … +0.042) | +0.030 (−0.010 … +0.082) |
+| PointDiT-H affine − PointDiT-L affine | gpu-b | +0.007 (−0.007 … +0.024) | 54 / 42 / 4 | −0.002 (−0.010 … +0.005) | −0.003 (−0.019 … +0.012) |
+| MoGe affine − MoGe × s | gpu-b | −0.012 (−0.029 … +0.006) | 36 / 59 / 5 | +0.003 (−0.025 … +0.027) | +0.010 (−0.042 … +0.056) |
+| PointDiT-L affine − PointDiT-L × s | gpu-b | **+0.165 (+0.119 … +0.210)** | 74 / 25 / 1 | **−0.072 (−0.113 … −0.027)** | −0.027 (−0.101 … +0.046) |
+| MoGe × s − IDW | gpu-b | **+0.067 (+0.044 … +0.090)** | 76 / 21 / 3 | **−0.088 (−0.130 … −0.054)** | −0.145 (−0.220 … −0.083) |
+
+### 8.2 Findings
+
+- **The gate fails.** The plan required PointDiT to beat MoGe × s on AbsRel and δ1, indoors and outdoors. On both machines
+  it ties indoors (every fitted surface lands at AbsRel 0.181–0.186, δ1 0.772–0.778) and is worse outdoors (AbsRel
+  0.66–0.68 against 0.64; on gpu-b the 95% interval of the PointDiT-L outdoor gap, +0.040, excludes 0). PointDiT-L beats MoGe × s
+  on only 37–40 of 100 frames.
+- **PointDiT-H is not better than PointDiT-L here** (54 / 42 frames, all intervals cross 0), although its paper benchmark
+  is better. On DIODE with Molmo3's scale the difference does not show.
+- **One scale does not work for PointDiT** (δ1 0.49–0.50, 54% fail): its map has an unknown offset. The affine fit is
+  required (+0.165 δ1). Even the best single scale from the ground truth gives only δ1 0.61 (`pditL_oracle_s`).
+- **The affine fit does not help MoGe** (−0.012 δ1, 36 / 59 frames). MoGe's map is metric with a good offset; the extra
+  parameter fits the noise of 36 Molmo3 points. So the app keeps one scale for MoGe.
+- **The ceiling is Molmo3's points, not the dense model.** Fitted to the ground truth, all four surfaces reach δ1
+  0.83–0.84 (PointDiT is equal indoors, AbsRel 0.053–0.056, and a little worse outdoors, 0.36 against 0.30–0.31).
+  Fitted to the Molmo3 points, all drop to δ1 0.66–0.68. Molmo3's median point error is 14.6% (MoGe's metric points:
+  19.6%), and outdoors it is wrong by 2–3× on some far scenes (section 6), which no dense model can repair.
+- **MoGe × s reproduces section 6**: δ1 0.676 on gpu-c (2026-12-08), 0.677 on gpu-b and on spark-c (same frames). IDW 0.609 on
+  all three. Molmo3 answered 98.5% of the grid points (97.1% outdoors), as before.
+- **Speed: PointDiT-L is faster per warm request, by the most on the GB10** (0.17 s against 0.41–0.43 s). On gpu-b the
+  gain is small, PointDiT-H only ties MoGe, and inside the evaluation (with the PNG upload) PointDiT was a little slower
+  there. Warm `POST /depth`, median of 5 after one warm-up, measured with curl on the node:
+
+  | Sidecar | spark-c, 3 MP photo | spark-c, DIODE 1024×768 | gpu-b, 3 MP photo | gpu-b, DIODE 1024×768 |
+  | --- | --- | --- | --- | --- |
+  | MoGe-3 L (fp16) | 0.43 s | 0.41 s | 0.14 s | 0.12 s |
+  | PointDiT-L (bf16) | **0.17 s** | **0.17 s** | **0.10 s** | **0.10 s** |
+  | PointDiT-H (bf16) | 0.36 s | 0.36 s | 0.12 s | 0.13 s |
+
+  PointDiT resizes every image to the ~32×32-token budget it was trained on, so its time hardly depends on the input size.
+  Inside the evaluation (PNG upload included) the mean per request was: spark-c MoGe 0.40 s, PointDiT-L 0.17 s, PointDiT-H
+  0.37 s; gpu-b 0.21, 0.25, 0.26 s. First call after start on gpu-b: MoGe 24 s (Triton compiles its kernels), PointDiT-L
+  and PointDiT-H about 2 s.
+- **Decision: not added to the app.** `pointdit_server.py` and the `--dense` evaluation stay as tools. The app keeps
+  MoGe-3 L × s. A better scale source (more or better Molmo3 points, or depth completion, step 3) is worth more than a
+  better dense model.
+
+### 8.3 Two machines
+
+The run was done on spark-c (DGX Spark: one GB10, aarch64, 121 GB unified memory) and on gpu-b (AWS:
+2× RTX PRO 6000 Blackwell Server Edition, x86_64, 499 GB RAM; Molmo3 on GPU 0, the three sidecars on GPU 1). Same code,
+same frames, same weights (sha256 prefixes checked on both), torch 2.14.1+cu130 on both. One difference: the spark-c
+`pditL`/`pditH` servers were started before the `cudnn.benchmark` line was added (8.4), gpu-b's after. On the GB10 that line
+changes nothing: there the sidecar matches PointDiT's demo exactly both without and with it (L and H).
+
+| | spark-c | gpu-b |
+| --- | --- | --- |
+| Molmo3-8B, FoV + 6×6 depth per frame | 39.7 s | **10.5 s** |
+| Whole evaluation (100 frames × per-frame time, 3 sidecars) | about 70 min | about 19 min |
+| GPU memory while serving (Molmo3 / MoGe / PointDiT-L / PointDiT-H) | 16.8 / 1.6 / 3.2 / 7.4 GB | 17.2 / 2.0 / 3.5 / 7.7 GB |
+
+- **Same answers, within noise.** Molmo3 returned the same number of points on all 100 frames. The fitted MoGe scale s
+  differs by a median of 0.15% (max 2.6%; 13 frames over 1%, none over 5%). The Molmo3 FoV differs on 71 frames, by a
+  median of 0.04° (max 2.25°): bf16 arithmetic differs between the GPUs, and generation amplifies it slightly.
+- **Per-frame scores agree.** Mean |Δδ1| between machines: IDW 0.005, MoGe × s 0.004, PointDiT affine 0.010; oracle rows
+  ≤ 0.0015. A few frames move more where Molmo3's points moved (largest: PointDiT-H affine on
+  `00020_00185_indoors_350_030`, δ1 0.819 against 0.547). The averages over 100 frames agree to ±0.004 δ1.
+- **The dense maps themselves agree.** The same 6 images sent to both machines' sidecars: valid masks agree on ≥ 99.98%
+  of pixels; after the best affine alignment the median relative depth difference is 0.001–0.07% (99th percentile
+  0.1–1.7%).
+- **The conclusion is the same on both machines.** The machine changes speed, not the result.
+
+### 8.4 Engineering notes (from building the sidecar)
+
+- **Exact match with PointDiT.** `./pointdit_server.py --variant L|H --check PLY IMAGE` runs PointDiT's 512×512 demo image
+  through the sidecar and compares with the demo's own .ply. It matches exactly (max |dz| = 0) for L (216,687 points on
+  spark-c, 216,792 on gpu-b) and H (216,438 / 216,464). The point counts differ between the GPU types because bf16 moves a few
+  pixels across the sky and edge masks, so a reference .ply must come from the same GPU model.
+- **`cudnn.benchmark` matters.** PointDiT's `main.py` sets `torch.backends.cudnn.benchmark = True`. Without it the sidecar
+  still matched on the GB10 but differed by about 51 (L) and 54 (H) mask pixels on the RTX PRO 6000; with it, the check is
+  exact on both GPU types, for L and H (checked after the change on gpu-b and spark-c).
+- **EXIF.** PointDiT's wild-image loader ignored the EXIF orientation, so phone photos (e.g. `test-images/toast_bread_jam_wine.jpeg`,
+  orientation 6) were predicted sideways. Fixed in branch `fix/wild-images-exif` (commit `b94d538`) of the fork https://github.com/mraad/pointdit;
+  the sidecar also applies `ImageOps.exif_transpose` itself.
+- **Sky.** PointDiT's sky rule is on by default (norm of the raw output > 2.9). On the street photo it missed most of the sky
+  (~660k pixels left at mid-depth), so sky is not reliably 0 outdoors.
+- **Flying points.** PointDiT's .ply export also drops depth-edge "flying points", but it tests them on the zero-centred z, so
+  only pixels whose local maximum is > 0 can be flagged. The sidecar does not use that mask (MoGe's mask has none either).
+- **Memory.** One-shot PointDiT runs (model load included) peaked at 24 GB (L) and 55 GB (H) of host memory on a Spark;
+  the long-running sidecars use 3.2 / 7.4 GB of GPU memory.
+
 ## Limits
 
 - Section 7 used one prompt wording and two colour codes. Other wordings were not tried.
@@ -151,3 +314,9 @@ of the per-frame median AbsRel. 97 frames have a score. Raw rows: `results/depth
 - The depth-as-input gain was measured with ground-truth depth. No one has measured it with an estimated map.
 - Ai2's Depth-Eval uses held-out splits of datasets that are also in Molmo3's training data, except ScanNet++, iBims-1 and ETH3D.
 - The MoGe-2 and MoGe-3 numbers come from different benchmarks and are not comparable.
+- Section 8 used one dataset (DIODE val, 100 frames) and one grid (6×6). With more Molmo3 points the affine fit may
+  gain on the single scale; that was not tested. PointDiT's own 7-dataset benchmark was not rerun here.
+- Section 8 did not use PointDiT's depth-edge mask, and its sky rule misses some sky (8.4). Both could cost PointDiT a
+  little outdoors; neither changes the indoor tie or the ceiling set by the Molmo3 points.
+- One frame can score very differently on two machines (up to 0.38 δ1 for PointDiT-L affine) when bf16 changes a few
+  Molmo3 answers (section 8.3). Compare averages over frames, not single frames.

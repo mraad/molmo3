@@ -94,9 +94,9 @@ The facts in this section come from that post. This project did not reproduce th
 <a href="https://github.com/allenai/molmo3">code</a>,
 <a href="https://playground.allenai.org/?model=molmo3-8b">demo</a>.</p>
 <p>The post shows results as annotated 2D pictures and charts. This app shows the same results in two views. The <strong>2D view</strong> draws them on the picture. The <strong>3D view</strong> places them in a scene around the model camera.</p>
-<p>The two model sizes, as this project loads them (bf16). The GPU memory was measured on spark3 with <code>nvidia-smi</code>, immediately after the load of one model:</p>
+<p>The two model sizes, as this project loads them (bf16). The GPU memory was measured on spark-c with <code>nvidia-smi</code>, immediately after the load of one model:</p>
 <table>
-  <tr><th>Key</th><th>Model repo</th><th>Pinned commit</th><th>Download, fp32 (GB)</th><th>Weights in memory, bf16 (GB)</th><th>GPU memory on spark3 after load (MiB)</th></tr>
+  <tr><th>Key</th><th>Model repo</th><th>Pinned commit</th><th>Download, fp32 (GB)</th><th>Weights in memory, bf16 (GB)</th><th>GPU memory on spark-c after load (MiB)</th></tr>
   <tr><td><code>8B</code></td><td><code>allenai/Molmo3-8B</code></td><td><code>c142d44cd6a01715a847701b4e6c6c40a5476590</code></td><td class="n">35</td><td class="n">17.4</td><td class="n">16806</td></tr>
   <tr><td><code>4B</code></td><td><code>allenai/Molmo3-4B</code></td><td><code>59552be9728184f8ed4a852100119619032ee864</code></td><td class="n">19.5</td><td class="n">9.8</td><td class="n">9566</td></tr>
 </table>
@@ -214,12 +214,12 @@ The app appends the known FoV to the 3D box prompt, for example <code>Find the 3
 <h2 id="requirements">3. Requirements</h2>
 <table>
   <tr><th>Item</th><th>Requirement</th></tr>
-  <tr><td>Hardware</td><td>NVIDIA GPU (CUDA), or Apple silicon (MPS), or CPU. Tested on three nodes: <code>spark3</code> (NVIDIA DGX Spark, GB10 GPU, aarch64, 121 GB unified memory, driver 580.196.07, CUDA 13.0), <code>gc6</code> (8 × NVIDIA RTX PRO 6000 Blackwell Server Edition, 96 GB each, x86_64, driver 595.58.03, CUDA 13.2; the server uses one GPU) and an Apple M4 Max with 128 GB memory. The batch benchmark (<a href="#res-batch">7.4</a>) also ran on <code>gc1</code> (4 × the same RTX PRO 6000).</td></tr>
+  <tr><td>Hardware</td><td>NVIDIA GPU (CUDA), or Apple silicon (MPS), or CPU. Tested on three nodes: <code>spark-c</code> (NVIDIA DGX Spark, GB10 GPU, aarch64, 121 GB unified memory, driver 580.196.07, CUDA 13.0), <code>gpu-c</code> (8 × NVIDIA RTX PRO 6000 Blackwell Server Edition, 96 GB each, x86_64, driver 595.58.03, CUDA 13.2; the server uses one GPU) and an Apple M4 Max with 128 GB memory. The batch benchmark (<a href="#res-batch">7.4</a>) also ran on <code>gpu-a</code> (4 × the same RTX PRO 6000).</td></tr>
   <tr><td>Memory</td><td>About 17 GB (8B) or 10 GB (4B) for the bf16 weights. About 27 GB when the two models are loaded. On CPU the server uses fp32 (unverified size, more than bf16).</td></tr>
   <tr><td>Disk</td><td>35 GB (8B) and 19.5 GB (4B) for the fp32 downloads in the Hugging Face cache.</td></tr>
   <tr><td>Python</td><td>3.11 or 3.12 (<code>requires-python = "&gt;=3.11,&lt;3.13"</code>).</td></tr>
   <tr><td>uv</td><td>Required. <code>server.py</code> and <code>tests/e2e.py</code> are uv scripts with inline dependencies.</td></tr>
-  <tr><td>torch build on spark3</td><td>uv installs <code>torch 2.11.0+cu130</code>. Its arch list stops at <code>sm_120</code>, but it runs on the GB10 (<code>sm_121</code>). A bf16 matrix product on the GPU was checked.</td></tr>
+  <tr><td>torch build on spark-c</td><td>uv installs <code>torch 2.11.0+cu130</code>. Its arch list stops at <code>sm_120</code>, but it runs on the GB10 (<code>sm_121</code>). A bf16 matrix product on the GPU was checked.</td></tr>
   <tr><td>Pinned packages</td><td><code>transformers==5.5.3</code>, <code>torch==2.11.*</code>, <code>torchvision</code>, <code>numpy</code>, <code>pillow</code>, <code>fastapi</code>, <code>uvicorn</code>, <code>python-multipart</code>. uv <code>exclude-newer = 2026-04-12T00:00:00Z</code>.</td></tr>
   <tr><td>Browser</td><td>A browser with WebGL and ES module import maps. The app loads Three.js 0.186.1 and Spark 2.4.0 (Gaussian splats) from <code>cdn.jsdelivr.net</code>, so it needs network access.</td></tr>
   <tr><td>Tests</td><td><code>curl</code> and <code>python3</code> for <code>smoke.sh</code>. Google Chrome for <code>tests/e2e.py</code> (Playwright uses <code>channel="chrome"</code>).</td></tr>
@@ -227,12 +227,12 @@ The app appends the known FoV to the 3D box prompt, for example <code>Find the 3
 <p class="caution">Do not loosen the version pins or change the commits in <code>MODELS</code>. With transformers 5.26 the model loads, but every answer decodes as <code>&lt; 9 9 9 ...</code>. Newer transitive packages (for example <code>kernels</code>) break transformers 5.5.3 at import.</p>
 
 <h2 id="installation">4. Installation</h2>
-<p>The GPU node <code>spark3</code> runs the server. The server also serves the app. Your workstation opens the app through an SSH tunnel. The server listens only on <code>127.0.0.1</code> of <code>spark3</code>.</p>
-<h3 id="install-spark3">4.1 Server on spark3 (GPU)</h3>
+<p>The GPU node <code>spark-c</code> runs the server. The server also serves the app. Your workstation opens the app through an SSH tunnel. The server listens only on <code>127.0.0.1</code> of <code>spark-c</code>.</p>
+<h3 id="install-spark-c">4.1 Server on spark-c (GPU)</h3>
 <ol>
-  <li>On the workstation, copy the project to <code>spark3</code>:
-<pre><code>rsync -a --exclude .git --exclude results --exclude .DS_Store --exclude .claude ./ spark3:GWorkspace/molmo3/</code></pre></li>
-  <li>Open a shell on the node: <code>ssh spark3</code>.</li>
+  <li>On the workstation, copy the project to <code>spark-c</code>:
+<pre><code>rsync -a --exclude .git --exclude results --exclude .DS_Store --exclude .claude ./ spark-c:GWorkspace/molmo3/</code></pre></li>
+  <li>Open a shell on the node: <code>ssh spark-c</code>.</li>
   <li>Go to the project folder: <code>cd ~/GWorkspace/molmo3</code>.</li>
   <li>Make the log folder: <code>mkdir -p logs</code>.</li>
   <li>Start the server in a tmux session:
@@ -241,18 +241,18 @@ The app appends the known FoV to the 3D box prompt, for example <code>Find the 3
   <li>Wait for the log line <code>loaded in &lt;N&gt;s</code>: <code>tail -f logs/server.log</code>. The log shows <code>loading allenai/Molmo3-8B on cuda (torch.bfloat16)</code>.</li>
   <li>Optional: download the 4B weights before the first 4B request. Start the server one time with <code>./server.py --model 4B</code>. Wait for <code>loaded in &lt;N&gt;s</code>. Then stop it and start it again without the flag.</li>
 </ol>
-<p class="caution">Copy the project again after each change to <code>static/</code>. The server on spark3 serves its own copy. If you do not copy it, the browser gets the old app.</p>
+<p class="caution">Copy the project again after each change to <code>static/</code>. The server on spark-c serves its own copy. If you do not copy it, the browser gets the old app.</p>
 <p>The tmux command does not read the login profile. <code>PATH</code> must include <code>~/.local/bin</code>, where <code>uv</code> is installed.</p>
-<p class="caution">Set <code>HF_MODULES_CACHE</code> on spark3. The default folder <code>~/.cache/huggingface/modules</code> belongs to root on that node. Without the setting, the server stops with <code>PermissionError: [Errno 13]</code>.</p>
+<p class="caution">Set <code>HF_MODULES_CACHE</code> on spark-c. The default folder <code>~/.cache/huggingface/modules</code> belongs to root on that node. Without the setting, the server stops with <code>PermissionError: [Errno 13]</code>.</p>
 <h3 id="install-tunnel">4.2 Open the app through the tunnel</h3>
 <ol>
-  <li>On the workstation, start the tunnel: <code>ssh -N -L 8000:127.0.0.1:8000 spark3</code>.</li>
+  <li>On the workstation, start the tunnel: <code>ssh -N -L 8000:127.0.0.1:8000 spark-c</code>.</li>
   <li>Open <code>http://127.0.0.1:8000</code> in the browser.</li>
 </ol>
 <p>The tests use the same URL, so they run unchanged through the tunnel.</p>
 <h3 id="install-stop">4.3 Stop the server</h3>
 <ol>
-  <li>Stop the tmux session: <code>ssh spark3 tmux kill-session -t molmo3</code>.</li>
+  <li>Stop the tmux session: <code>ssh spark-c tmux kill-session -t molmo3</code>.</li>
   <li>Stop the tunnel: press Ctrl-C in its terminal.</li>
 </ol>
 <h3 id="install-local">4.4 Server on the workstation (MPS or CUDA)</h3>
@@ -267,21 +267,21 @@ loading allenai/Molmo3-8B on mps (torch.bfloat16)
 loaded in &lt;N&gt;s</code></pre>
 <p>Each request then writes one log line: seconds, new tokens, the model key, the number of images or video frames, and the start of the prompt.</p>
 
-<h3 id="install-aws">4.5 Server on an AWS GPU node (gc6)</h3>
-<p>The nodes gc1 and gc6 are AWS GPU nodes (x86_64, RTX PRO 6000). The same server runs there, with two changes: unset <code>LD_LIBRARY_PATH</code>, and put the weights on the large disk.</p>
+<h3 id="install-aws">4.5 Server on an AWS GPU node (gpu-c)</h3>
+<p>The nodes gpu-a and gpu-c are AWS GPU nodes (x86_64, RTX PRO 6000). The same server runs there, with two changes: unset <code>LD_LIBRARY_PATH</code>, and put the weights on the large disk.</p>
 <p class="caution">Start the server with <code>env -u LD_LIBRARY_PATH</code>. If you do not, <code>import torch</code> stops and does not continue (see <a href="#troubleshooting">8</a>).</p>
 <ol>
   <li>On the workstation, copy the project to the node:
-<pre><code>rsync -a --exclude .git --exclude results --exclude .DS_Store --exclude .claude ./ gc6:molmo3/</code></pre></li>
+<pre><code>rsync -a --exclude .git --exclude results --exclude .DS_Store --exclude .claude ./ gpu-c:molmo3/</code></pre></li>
   <li>Start the server in a tmux session:
-<pre><code>ssh gc6 'cd ~/molmo3 &amp;&amp; mkdir -p logs &amp;&amp; tmux new-session -d -s molmo3 \
+<pre><code>ssh gpu-c 'cd ~/molmo3 &amp;&amp; mkdir -p logs &amp;&amp; tmux new-session -d -s molmo3 \
   "env -u LD_LIBRARY_PATH PATH=\$HOME/.local/bin:\$PATH HF_HOME=/opt/dlami/nvme/molmo3-hf ./server.py 2&gt;&amp;1 | tee logs/server.log"'</code></pre></li>
-  <li>Wait for the log line <code>loaded in &lt;N&gt;s</code>. On gc6, the first start with 8B took 18 s, and the first load of 4B took 11 s.</li>
-  <li>Start a tunnel. If port 8000 is in use (for example by the spark3 tunnel), use port 8001: <code>ssh -N -L 8001:127.0.0.1:8000 gc6</code>.</li>
+  <li>Wait for the log line <code>loaded in &lt;N&gt;s</code>. On gpu-c, the first start with 8B took 18 s, and the first load of 4B took 11 s.</li>
+  <li>Start a tunnel. If port 8000 is in use (for example by the spark-c tunnel), use port 8001: <code>ssh -N -L 8001:127.0.0.1:8000 gpu-c</code>.</li>
   <li>Run the smoke test against the node:
-<pre><code>URL=http://127.0.0.1:8001/api/generate OUT=results/gc6 ./smoke.sh
-URL=http://127.0.0.1:8001/api/generate MODEL=4B OUT=results/gc6/4B ./smoke.sh</code></pre></li>
-  <li>Stop the server: <code>ssh gc6 tmux kill-session -t molmo3</code>. Stop the tunnel.</li>
+<pre><code>URL=http://127.0.0.1:8001/api/generate OUT=results/gpu-c ./smoke.sh
+URL=http://127.0.0.1:8001/api/generate MODEL=4B OUT=results/gpu-c/4B ./smoke.sh</code></pre></li>
+  <li>Stop the server: <code>ssh gpu-c tmux kill-session -t molmo3</code>. Stop the tunnel.</li>
 </ol>
 <p>The server uses one GPU (<code>cuda</code>, which is GPU 0), also on a node with 8 GPUs.</p>
 
@@ -346,7 +346,7 @@ URL=http://127.0.0.1:8001/api/generate MODEL=4B OUT=results/gc6/4B ./smoke.sh</c
   <li>Open <code>http://127.0.0.1:8000</code> in the browser.</li>
   <li>Upload an image. The status shows <code>W×H loaded.</code></li>
   <li>Select the model: <code>8B</code> or <code>4B</code>. The first request to a model that is not loaded takes longer.</li>
-  <li>Set the depth grid N. Use a small N first. On spark3, each point takes about 1.1 s with 8B and 0.7 s with 4B.</li>
+  <li>Set the depth grid N. Use a small N first. On spark-c, each point takes about 1.1 s with 8B and 0.7 s with 4B.</li>
   <li>Click "Detect depth". A progress bar shows below the status.</li>
   <li>Wait. While the model calculates the grid, the status shows <code>Detecting depth: K of N² points…</code> and the bar fills (Figure 2a).</li>
   <li>Make sure that the status shows <code>Depth done in …s.</code> The bar disappears. The answer box shows the FoV and the depth range.</li>
@@ -358,7 +358,7 @@ URL=http://127.0.0.1:8001/api/generate MODEL=4B OUT=results/gc6/4B ./smoke.sh</c
 
 <figure>
 <img src="images/depth-progress.jpg" width="370" style="max-width:100%;height:auto" alt="Sidebar during Detect depth with a 6 by 6 grid: the status reads Detecting depth: 17 of 36 points, and a blue progress bar below it is about half full.">
-<figcaption>Figure 2a. "Detect depth" with a 6×6 grid on spark3 (8B), about half done.</figcaption>
+<figcaption>Figure 2a. "Detect depth" with a 6×6 grid on spark-c (8B), about half done.</figcaption>
 </figure>
 
 <figure>
@@ -417,7 +417,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <p>The 2D view and the sidebar preview use one canvas, so they always show the same overlays.</p>
 <figure>
 <img src="images/flat-box3d.jpg" width="600" style="max-width:100%;height:auto" alt="2D view of the coffee image with the orange edges of the 3D cup box projected onto the photo, the box center as a dot, and the label 1.80 m next to the dot.">
-<figcaption>Figure 3. 2D view after "3D bounding boxes" for <code>cup</code> on spark3. The 12 box edges are projected with the known FoV 38.9° × 26.5°. The label <code>1.80 m</code> is the distance of the box center.</figcaption>
+<figcaption>Figure 3. 2D view after "3D bounding boxes" for <code>cup</code> on spark-c. The 12 box edges are projected with the known FoV 38.9° × 26.5°. The label <code>1.80 m</code> is the distance of the box center.</figcaption>
 </figure>
 
 <h3 id="use-scene">6.4 Read the scene</h3>
@@ -470,7 +470,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 </ul>
 <figure>
 <img src="images/multiview-image2.jpg" width="600" style="max-width:100%;height:auto" alt="2D view of image 2 of the motorcycle stereo pair. A cyan dot marks the headlight, the point that was clicked in image 1.">
-<figcaption>Figure 6. "Multi-view point" on the stereo pair <code>sk_motorcycle_left.png</code> and <code>sk_motorcycle_right.png</code> (8B on spark3, 3.7 s). The click was on the headlight in image 1 at (0.725, 0.31). The model put the point in image 2 at (0.652, 0.3125): the same row, 54 px to the left.</figcaption>
+<figcaption>Figure 6. "Multi-view point" on the stereo pair <code>sk_motorcycle_left.png</code> and <code>sk_motorcycle_right.png</code> (8B on spark-c, 3.7 s). The click was on the headlight in image 1 at (0.725, 0.31). The model put the point in image 2 at (0.652, 0.3125): the same row, 54 px to the left.</figcaption>
 </figure>
 
 <h3 id="use-video">6.6 Use a video</h3>
@@ -495,7 +495,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 </ul>
 <figure>
 <img src="images/video-frame.jpg" width="600" style="max-width:100%;height:auto" alt="2D view of frame 5 of the coffee clip. A red path runs across the cup, and a dot on the path marks the cup in this frame.">
-<figcaption>Figure 7. "Video: track" for <code>cup</code> on <code>coffee_pan.mp4</code> (8 frames, 8B on spark3, 4.2 s). Frame 5 of 8 (2.0 s). The path is the track over all 8 frames. The dot is the cup in this frame.</figcaption>
+<figcaption>Figure 7. "Video: track" for <code>cup</code> on <code>coffee_pan.mp4</code> (8 frames, 8B on spark-c, 4.2 s). Frame 5 of 8 (2.0 s). The path is the track over all 8 frames. The dot is the cup in this frame.</figcaption>
 </figure>
 
 <h3 id="use-api">6.7 Use the API</h3>
@@ -595,12 +595,12 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <h3 id="res-smoke">7.1 Smoke test timings</h3>
 <p>Recorded by <code>smoke.sh</code> with the default <code>--max-crops 8</code>, bf16 on all nodes. The first 11 cases use <code>sk_coffee.png</code> (600×400 px). The last two cases use the stereo pair <code>sk_motorcycle_left.png</code> and <code>sk_motorcycle_right.png</code> (741×500 px each).</p>
 <ul>
-  <li>spark3 (GB10, CUDA): 2026-12-07, through the SSH tunnel. Sources: <code>results/*.json</code> (8B) and <code>results/4B/*.json</code> (4B).</li>
-  <li>gc6 (RTX PRO 6000, CUDA): 2026-12-07, through an SSH tunnel on local port 8001. Sources: <code>results/gc6/*.json</code> (8B) and <code>results/gc6/4B/*.json</code> (4B).</li>
+  <li>spark-c (GB10, CUDA): 2026-12-07, through the SSH tunnel. Sources: <code>results/*.json</code> (8B) and <code>results/4B/*.json</code> (4B).</li>
+  <li>gpu-c (RTX PRO 6000, CUDA): 2026-12-07, through an SSH tunnel on local port 8001. Sources: <code>results/gpu-c/*.json</code> (8B) and <code>results/gpu-c/4B/*.json</code> (4B).</li>
   <li>M4 Max (MPS): 2026-12-06, 8B only, before the multi-view and video cases were added. Source: <code>results/m4max/*.json</code>.</li>
 </ul>
 <table>
-  <tr><th>Case</th><th>spark3 8B (s)</th><th>spark3 4B (s)</th><th>gc6 8B (s)</th><th>gc6 4B (s)</th><th>M4 Max 8B (s)</th><th>New tokens (8B / 4B if different)</th><th>Element types</th></tr>
+  <tr><th>Case</th><th>spark-c 8B (s)</th><th>spark-c 4B (s)</th><th>gpu-c 8B (s)</th><th>gpu-c 4B (s)</th><th>M4 Max 8B (s)</th><th>New tokens (8B / 4B if different)</th><th>Element types</th></tr>
   <tr><td>caption</td><td class="n">14.96</td><td class="n">7.88</td><td class="n">4.58</td><td class="n">3.05</td><td class="n">14.19</td><td class="n">156 / 131</td><td>text only</td></tr>
   <tr><td>point</td><td class="n">1.72</td><td class="n">1.17</td><td class="n">0.46</td><td class="n">0.43</td><td class="n">2.72</td><td class="n">16</td><td>points</td></tr>
   <tr><td>count</td><td class="n">2.62</td><td class="n">1.76</td><td class="n">0.68</td><td class="n">0.64</td><td class="n">3.38</td><td class="n">26</td><td>points</td></tr>
@@ -615,11 +615,11 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td>multiview (2 images)</td><td class="n">3.70</td><td class="n">2.57</td><td class="n">0.89</td><td class="n">0.84</td><td>—</td><td class="n">29</td><td>points ×2</td></tr>
   <tr><td>video (2 frames)</td><td class="n">1.92</td><td class="n">1.26</td><td class="n">0.51</td><td class="n">0.50</td><td>—</td><td class="n">20</td><td>video_tracks</td></tr>
 </table>
-<p>On spark3, the 4B model takes about 0.6 to 0.7 of the 8B time for the same number of tokens. The depth grid took 46.09 s with 4B and 70.80 s with 8B (12 tokens per point).</p>
-<p>gc6 is about 4 times faster than spark3 with 8B (depth grid 17.76 s). On gc6 the 4B model is not much faster than 8B (depth grid 17.36 s). The RTX PRO 6000 reads the weights fast, so a fixed cost for each generation step sets the time, not the model size (assumption, not profiled).</p>
-<p>The gc6 answers have the same text, tokens and element types as the spark3 answers in 3 of 13 cases per model. In the other cases, only numbers differ slightly (bf16 numerics differ between GPU types): confidences in the fourth digit, some depth grid values by 0.01 to 0.02 m, a few mask edge pixels, the box rotation by less than 0.001.</p>
+<p>On spark-c, the 4B model takes about 0.6 to 0.7 of the 8B time for the same number of tokens. The depth grid took 46.09 s with 4B and 70.80 s with 8B (12 tokens per point).</p>
+<p>gpu-c is about 4 times faster than spark-c with 8B (depth grid 17.76 s). On gpu-c the 4B model is not much faster than 8B (depth grid 17.36 s). The RTX PRO 6000 reads the weights fast, so a fixed cost for each generation step sets the time, not the model size (assumption, not profiled).</p>
+<p>The gpu-c answers have the same text, tokens and element types as the spark-c answers in 3 of 13 cases per model. In the other cases, only numbers differ slightly (bf16 numerics differ between GPU types): confidences in the fourth digit, some depth grid values by 0.01 to 0.02 m, a few mask edge pixels, the box rotation by less than 0.001.</p>
 <p>The M4 Max caption has 160 tokens. Nine of the 11 single-image 8B answers are identical on the two nodes. The caption and the box answer differ slightly (bf16 numerics differ between CUDA and MPS). See <a href="#res-fov">7.2</a> for the box. The 4B model, the multi-view case and the video case were not run on the M4 Max.</p>
-<p>Start and load times on spark3:</p>
+<p>Start and load times on spark-c:</p>
 <table>
   <tr><th>Event</th><th>Time (s)</th></tr>
   <tr><td>First start with 8B, including the 33 GB weight download</td><td class="n">281</td></tr>
@@ -628,7 +628,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td>Load of 4B on its first request, on a running 8B server (weights in the Hugging Face cache, first read from disk)</td><td class="n">23</td></tr>
   <tr><td>The same load after a server restart (weights still in the file cache of the operating system)</td><td class="n">2</td></tr>
 </table>
-<p>Browser test on spark3 (<code>tests/e2e.py</code>, through the tunnel). The step times changed by less than 0.3 s between runs:</p>
+<p>Browser test on spark-c (<code>tests/e2e.py</code>, through the tunnel). The step times changed by less than 0.3 s between runs:</p>
 <table>
   <tr><th>Step</th><th>8B time (s)</th><th>4B time (s)</th></tr>
   <tr><td>"Detect depth", 6×6 grid, including the FoV request</td><td class="n">41.7</td><td class="n">26.5</td></tr>
@@ -644,14 +644,14 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><th>Source</th><th>hfov (°)</th><th>vfov (°)</th><th>Cup box center z (m)</th><th>Cup box size (m)</th></tr>
   <tr><td>FoV prompt (<code>results/fov.json</code>)</td><td class="n">38.93</td><td class="n">26.48</td><td>—</td><td>—</td></tr>
   <tr><td>Box prompt, no FoV given, M4 Max (<code>results/m4max/box3d.json</code>, model's own camera)</td><td class="n">55.18</td><td class="n">37.75</td><td class="n">1.11</td><td>0.48 × 0.30 × 0.50</td></tr>
-  <tr><td>Box prompt, no FoV given, spark3 (<code>results/box3d.json</code>, model's own camera)</td><td class="n">55.38</td><td class="n">37.75</td><td class="n">1.06</td><td>0.45 × 0.30 × 0.46</td></tr>
+  <tr><td>Box prompt, no FoV given, spark-c (<code>results/box3d.json</code>, model's own camera)</td><td class="n">55.38</td><td class="n">37.75</td><td class="n">1.06</td><td>0.45 × 0.30 × 0.46</td></tr>
   <tr><td>Box prompt, FoV 38.93° given (browser test on both nodes, Figures 3 and 4)</td><td class="n">38.93</td><td class="n">26.48</td><td class="n">1.80</td><td>0.55 × 0.35 × 0.56</td></tr>
 </table>
 <p>The depth samples put the cup at about 1 m. Thus, with the FoV from the FoV prompt, the box sits farther away than the depth surface.
 "Camera view" lines up with the photo. This proves only that the projection math is consistent. It does not prove that the FoV is correct.</p>
 
 <h3 id="res-models">7.3 The 4B and 8B answers differ</h3>
-<p>The two models gave different numbers for <code>sk_coffee.png</code> on spark3. This project did not measure which model is nearer to the truth.</p>
+<p>The two models gave different numbers for <code>sk_coffee.png</code> on spark-c. This project did not measure which model is nearer to the truth.</p>
 <table>
   <tr><th>Quantity</th><th>8B</th><th>4B</th><th>Source</th></tr>
   <tr><td>FoV prompt, hfov × vfov (°)</td><td>38.93 × 26.48</td><td>44.97 × 30.67</td><td><code>fov.json</code></td></tr>
@@ -671,22 +671,22 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <p>Splitting one model across GPUs (<code>device_map="auto"</code>) puts layers on different GPUs that run one after the other. It does not make one request faster, so it was not measured.</p>
 <p>Measured with <code>tests/bench_depth.py</code> on 2026-12-07: 8B, 8×8 = 64 points, <code>sk_coffee.png</code>. The times are for <code>generate</code> and decoding only. "Change" compares the depths with the single request, point by point (relative difference, median / maximum).</p>
 <table>
-  <tr><th>Setup</th><th>spark3, 1 × GB10 (s)</th><th>gc1, RTX PRO 6000 (s)</th><th>Speed-up on gc1</th><th>Speed-up vs spark3, 1 request</th><th>Change on gc1</th></tr>
+  <tr><th>Setup</th><th>spark-c, 1 × GB10 (s)</th><th>gpu-a, RTX PRO 6000 (s)</th><th>Speed-up on gpu-a</th><th>Speed-up vs spark-c, 1 request</th><th>Change on gpu-a</th></tr>
   <tr><td>1 GPU, 1 request (the app now)</td><td class="n">70.1</td><td class="n">17.3</td><td class="n">1.0</td><td class="n">4.1</td><td>—</td></tr>
   <tr><td>1 GPU, 4 chunks of 16, batched</td><td class="n">19.4</td><td class="n">4.7</td><td class="n">3.7</td><td class="n">15</td><td>0.059 / 0.180</td></tr>
   <tr><td>1 GPU, 8 chunks of 8, batched</td><td class="n">12.8</td><td class="n">2.9</td><td class="n">5.9</td><td class="n">24</td><td>0.120 / 0.295</td></tr>
   <tr><td>4 GPUs, 1 chunk of 16 on each</td><td>—</td><td class="n">4.5</td><td class="n">3.9</td><td class="n">16</td><td>0.068 / 0.218</td></tr>
   <tr><td>4 GPUs, 2 chunks of 8 batched on each</td><td>—</td><td class="n">2.6</td><td class="n">6.7</td><td class="n">27</td><td>0.115 / 0.302</td></tr>
 </table>
-<p>Other measurements on spark3: the same chunks one after the other took 70.6 s (4 chunks), 72.5 s (8 chunks) and 81.7 s (16 chunks). 16 chunks of 4, batched, took 12.5 s, the same as 8 chunks. The depth change of the 4 and 8 chunks on spark3 was 0.048 / 0.190 and 0.109 / 0.302. Peak GPU memory with 8B was 21.4 GB.</p>
+<p>Other measurements on spark-c: the same chunks one after the other took 70.6 s (4 chunks), 72.5 s (8 chunks) and 81.7 s (16 chunks). 16 chunks of 4, batched, took 12.5 s, the same as 8 chunks. The depth change of the 4 and 8 chunks on spark-c was 0.048 / 0.190 and 0.109 / 0.302. Peak GPU memory with 8B was 21.4 GB.</p>
 <p>Results:</p>
 <ul>
   <li>Batching gives most of the speed-up. 4 chunks batched on 1 GPU (4.7 s) are almost as fast as 4 chunks on 4 GPUs (4.5 s). More GPUs add 5 to 13 % for one user.</li>
-  <li>The depths change because of the chunks, not because of the batch. On spark3, the 4 chunks gave the same change from one request when they ran batched and one after the other. With 8 chunks, padding in the batch changed 19 of 64 values slightly.</li>
+  <li>The depths change because of the chunks, not because of the batch. On spark-c, the 4 chunks gave the same change from one request when they ran batched and one after the other. With 8 chunks, padding in the batch changed 19 of 64 values slightly.</li>
   <li>Smaller chunks change the depths more. There is no ground truth for this image, so this project does not know which result is nearer to the truth.</li>
   <li>More GPUs help when more than one user sends requests: one server with one model copy on each GPU. The server does not do this now.</li>
 </ul>
-<p>The server now batches the depth grid (<code>chunk</code>, see <a href="#arch-server">2.1</a>). The app sends chunks of at most 36 points. Measured on gc6 (8B) after the change:</p>
+<p>The server now batches the depth grid (<code>chunk</code>, see <a href="#arch-server">2.1</a>). The app sends chunks of at most 36 points. Measured on gpu-c (8B) after the change:</p>
 <table>
   <tr><th>Image</th><th>Grid</th><th>Chunks</th><th>Time (s)</th><th>Points with a depth</th></tr>
   <tr><td><code>sk_coffee.png</code></td><td>8×8, <code>smoke.sh</code> without <code>chunk</code></td><td class="n">1</td><td class="n">17.9</td><td>64 of 64</td></tr>
@@ -700,10 +700,10 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td>Street photo, in the app (FoV known)</td><td>32×32</td><td class="n">29 × 35–36</td><td class="n">38.8 (with the FoV request)</td><td>692 of 1024</td></tr>
 </table>
 <p>On the street photo, the top three eighths of the image (sky and roofs) got no depth at any grid size. Below that, all grids filled almost every point. At the roof line, chunks of 32 gave depths for 75 % of the points, and chunks of 64 for 50 %. Thus the app uses small chunks. Up to 16×16, the batch costs no extra time; 32×32 took about 3 times as long as 16×16 in the app. A 32×32 surface also has more outliers (up to 40 m in the sky edge), which show as long spikes.</p>
-<p>The 8×8 row is the <code>smoke.sh</code> case without <code>chunk</code>. In the app, an 8×8 grid runs as 2 chunks of 32. On the street photo, the points without a depth are in the sky (the top 3 rows of 12, the top 6 rows of 16). A 16×16 grid takes the same time as a 12×12 grid, because the chunks run together. On spark3, the batched grid is slower (see the table above); 12×12 and 16×16 were not measured there.</p>
+<p>The 8×8 row is the <code>smoke.sh</code> case without <code>chunk</code>. In the app, an 8×8 grid runs as 2 chunks of 32. On the street photo, the points without a depth are in the sky (the top 3 rows of 12, the top 6 rows of 16). A 16×16 grid takes the same time as a 12×12 grid, because the chunks run together. On spark-c, the batched grid is slower (see the table above); 12×12 and 16×16 were not measured there.</p>
 
 <h3 id="res-dense">7.5 Dense depth scaled to the Molmo3 points</h3>
-<p>Measured with <code>tests/depth_eval.py</code> on 2026-12-08 on gc6: 100 DIODE val frames, 8B, 6×6 grid, MoGe-3 L from <code>moge_server.py</code>. δ1 is the share of pixels within ×1.25 of the true depth.</p>
+<p>Measured with <code>tests/depth_eval.py</code> on 2026-12-08 on gpu-c: 100 DIODE val frames, 8B, 6×6 grid, MoGe-3 L from <code>moge_server.py</code>. δ1 is the share of pixels within ×1.25 of the true depth.</p>
 <table>
   <tr><th>Surface</th><th>δ1, all</th><th>δ1, indoor</th><th>δ1, outdoor</th></tr>
   <tr><td>Molmo3 points + IDW</td><td class="n">0.609</td><td class="n">0.714</td><td class="n">0.504</td></tr>
@@ -713,7 +713,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <p>The scaled map is better indoors. Outdoors, Molmo3 sometimes gives a scale that is 2 to 3 times too large. Full table: <code>docs/LITERATURE.md</code> section 6. Setup, use and before/after pictures: <code>docs/DENSE_DEPTH.md</code>.</p>
 
 <h3 id="res-depth-input">7.6 The MoGe map as a second image</h3>
-<p>The Molmo3 paper describes a depth-map input layer. The released weights do not have it. As a workaround test, <code>tests/depth_input_eval.py</code> sends the MoGe-3 map as Image 2, drawn in grey or in colour, and asks for the depth at the same 6×6 points. Molmo3 was not trained for this input. Measured on 2026-12-08 on gc6: the same 100 DIODE frames, 8B. δ1 is the share of points within ×1.25 of the true depth, computed per frame and then averaged. Only the points that every method answered are scored. 97 of the 100 frames have such points.</p>
+<p>The Molmo3 paper describes a depth-map input layer. The released weights do not have it. As a workaround test, <code>tests/depth_input_eval.py</code> sends the MoGe-3 map as Image 2, drawn in grey or in colour, and asks for the depth at the same 6×6 points. Molmo3 was not trained for this input. Measured on 2026-12-08 on gpu-c: the same 100 DIODE frames, 8B. δ1 is the share of points within ×1.25 of the true depth, computed per frame and then averaged. Only the points that every method answered are scored. 97 of the 100 frames have such points.</p>
 <table>
   <tr><th>Method</th><th>δ1, all</th><th>δ1, indoor</th><th>δ1, outdoor</th></tr>
   <tr><td>Molmo3, image alone</td><td class="n">0.668</td><td class="n">0.762</td><td class="n">0.568</td></tr>
@@ -722,11 +722,23 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 </table>
 <p>The gain is not clear overall. On 2 outdoor frames, the picture conditions returned no depth for an image-1 point, while the image alone answered all 36 points. The cause was not checked. The result is equal to the app's method, which needs no second image. Thus the app does not use the picture. Full table: <code>docs/LITERATURE.md</code> section 7.</p>
 
+<h3 id="res-pointdit">7.7 PointDiT (DINOv3) instead of MoGe-3</h3>
+<p>PointDiT is a newer dense model with a DINOv3 encoder. MoGe-3 uses DINOv2. <code>pointdit_server.py</code> serves it with the same <code>POST /depth</code> answer as <code>moge_server.py</code>, but its depth is relative: the depth is a·map + b, with a and b unknown. Thus the evaluation fits a and b to the Molmo3 points. Measured on 2026-12-10 with <code>tests/depth_eval.py --dense</code>: the same 100 DIODE frames, 8B, 6×6 grid. The run was done on gpu-b and on spark-c. The table shows gpu-b; spark-c gave the same averages within ±0.004 δ1.</p>
+<table>
+  <tr><th>Surface</th><th>δ1, all</th><th>δ1, indoor</th><th>δ1, outdoor</th><th>AbsRel, outdoor</th></tr>
+  <tr><td>MoGe-3 L × scale from the Molmo3 points (the app)</td><td class="n">0.677</td><td class="n">0.777</td><td class="n">0.577</td><td class="n">0.639</td></tr>
+  <tr><td>PointDiT-L, a and b fitted to the Molmo3 points</td><td class="n">0.665</td><td class="n">0.778</td><td class="n">0.552</td><td class="n">0.679</td></tr>
+  <tr><td>PointDiT-H, a and b fitted to the Molmo3 points</td><td class="n">0.673</td><td class="n">0.778</td><td class="n">0.567</td><td class="n">0.676</td></tr>
+  <tr><td>MoGe-3 L, best scale from the true depth (not possible in the app)</td><td class="n">0.844</td><td class="n">0.945</td><td class="n">0.743</td><td class="n">0.300</td></tr>
+  <tr><td>PointDiT-H, best a and b from the true depth (not possible in the app)</td><td class="n">0.835</td><td class="n">0.946</td><td class="n">0.724</td><td class="n">0.359</td></tr>
+</table>
+<p>PointDiT is equal indoors and worse outdoors. Thus the app keeps MoGe-3 L. With the true scale, both models are good. With the Molmo3 points, both drop. The Molmo3 points limit the result, not the dense model. Molmo3-8B took 10.5 s per frame on gpu-b and 39.7 s on spark-c; the results were the same. Full tables: <code>docs/LITERATURE.md</code> section 8. Setup: <code>docs/DENSE_DEPTH.md</code> section 11.</p>
+
 <h2 id="troubleshooting">8. Troubleshooting</h2>
 <table>
   <tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr>
-  <tr><td>On an AWS GPU node (gc1, gc6), the server or <code>import torch</code> stops and does not continue after <code>Invalid handle. Cannot load symbol cublasLtGetVersion</code>. The GPUs show 0 MiB used.</td><td>The system <code>LD_LIBRARY_PATH</code> puts the CUDA libraries of <code>/usr/local/cuda</code> before the CUDA libraries of the torch wheel.</td><td>Start the server with <code>env -u LD_LIBRARY_PATH</code> (see <a href="#install-aws">4.5</a>).</td></tr>
-  <tr><td>The weight download stops: no space left on the device</td><td>The home disk is too small for the weights (35 GB for 8B). On gc1, the home disk had 32 GB free.</td><td>Set <code>HF_HOME</code> to a large disk, for example <code>/opt/dlami/nvme/molmo3-hf</code>.</td></tr>
+  <tr><td>On an AWS GPU node (gpu-a, gpu-c), the server or <code>import torch</code> stops and does not continue after <code>Invalid handle. Cannot load symbol cublasLtGetVersion</code>. The GPUs show 0 MiB used.</td><td>The system <code>LD_LIBRARY_PATH</code> puts the CUDA libraries of <code>/usr/local/cuda</code> before the CUDA libraries of the torch wheel.</td><td>Start the server with <code>env -u LD_LIBRARY_PATH</code> (see <a href="#install-aws">4.5</a>).</td></tr>
+  <tr><td>The weight download stops: no space left on the device</td><td>The home disk is too small for the weights (35 GB for 8B). On gpu-a, the home disk had 32 GB free.</td><td>Set <code>HF_HOME</code> to a large disk, for example <code>/opt/dlami/nvme/molmo3-hf</code>.</td></tr>
   <tr><td>A large depth grid in one request gives <code>points_3d</code> with <code>depth</code> -1 for every point</td><td>Too many points in one conversation (144 failed, 100 worked on a 10 MP photo).</td><td>Send <code>chunk=36</code>. The app does this.</td></tr>
   <tr><td>Every answer is <code>&lt; 9 9 9 ...</code></td><td>Wrong transformers version (for example 5.26).</td><td>Delete the cached uv environment. Run <code>./server.py</code> again. Do not change the pins.</td></tr>
   <tr><td>Import error after a package update</td><td>A newer transitive package (for example <code>kernels</code>) is not compatible with transformers 5.5.3.</td><td>Delete the cached uv environment. Keep <code>exclude-newer</code>.</td></tr>
@@ -738,7 +750,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td>HTTP 400 <code>a video needs 1..128 frames of one size and one finite time per frame</code></td><td>The number of times is not the number of frames, the frames have different sizes, or there are more than 128 frames.</td><td>Send one time for each frame. Make all frames the same size.</td></tr>
   <tr><td>HTTP 400 <code>bad times: …</code></td><td><code>times</code> is not a JSON list of numbers.</td><td>Correct the JSON.</td></tr>
   <tr><td>HTTP 400 <code>bad points: a point refers to image 1, but there are 1</code></td><td>A point has an <code>mm_ix</code> with no image.</td><td>Count <code>mm_ix</code> from 0. Send that image.</td></tr>
-  <tr><td>The first request to a model takes much longer</td><td>The server loads that model on its first use. Without the weights in the cache, it downloads them first.</td><td>Wait. Examine the server log for <code>loaded in &lt;N&gt;s</code>. To download before use, see <a href="#install-spark3">4.1</a>.</td></tr>
+  <tr><td>The first request to a model takes much longer</td><td>The server loads that model on its first use. Without the weights in the cache, it downloads them first.</td><td>Wait. Examine the server log for <code>loaded in &lt;N&gt;s</code>. To download before use, see <a href="#install-spark-c">4.1</a>.</td></tr>
   <tr><td>Status <code>Choose at most 7 images.</code></td><td>More than 7 images were selected.</td><td>Select 1 to 7 images.</td></tr>
   <tr><td>Status <code>Upload 2 to 7 images first.</code></td><td>"Multi-view point" needs 2 images or more, and not a video.</td><td>Upload 2 to 7 images together.</td></tr>
   <tr><td>Status <code>The browser cannot play this video.</code></td><td>The browser has no decoder for the video file.</td><td>Convert the video to MP4 with H.264.</td></tr>
@@ -754,10 +766,10 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td>Status <code>No depth samples returned. See Raw JSON. The previous depth is kept.</code></td><td>The depth answer had no positive depths. The app keeps the previous depth samples and surface.</td><td>Examine Raw JSON. Try a different grid size.</td></tr>
   <tr><td>Blank 3D view, no scene</td><td>Three.js did not load from the CDN.</td><td>Make sure the browser can reach <code>cdn.jsdelivr.net</code>.</td></tr>
   <tr><td>3D box is much farther than the depth surface</td><td>The FoV that the box uses differs from the model's own estimate (see <a href="#res-fov">7.2</a>).</td><td>This is model behavior. Compare with "Depth of object".</td></tr>
-  <tr><td>Server log on spark3 ends with <code>PermissionError: [Errno 13] Permission denied: '…/huggingface/modules/transformers_modules/allenai'</code></td><td>The default modules cache belongs to root.</td><td>Set <code>HF_MODULES_CACHE</code> to a folder that you own (see <a href="#install-spark3">4.1</a>).</td></tr>
-  <tr><td>A new button or task is missing in the app on spark3</td><td>spark3 serves its old copy of <code>static/</code>.</td><td>Copy the project to spark3 again (see <a href="#install-spark3">4.1</a>). Reload the page.</td></tr>
-  <tr><td>Browser shows "connection refused" at <code>127.0.0.1:8000</code></td><td>The SSH tunnel is not running, or the server is not loaded.</td><td>Start the tunnel. Examine <code>logs/server.log</code> on spark3.</td></tr>
-  <tr><td>Requests wait a long time</td><td>The global lock lets one generation run at a time.</td><td>Wait for the current request. A depth grid takes about 1.1 s (8B) or 0.7 s (4B) per point on spark3.</td></tr>
+  <tr><td>Server log on spark-c ends with <code>PermissionError: [Errno 13] Permission denied: '…/huggingface/modules/transformers_modules/allenai'</code></td><td>The default modules cache belongs to root.</td><td>Set <code>HF_MODULES_CACHE</code> to a folder that you own (see <a href="#install-spark-c">4.1</a>).</td></tr>
+  <tr><td>A new button or task is missing in the app on spark-c</td><td>spark-c serves its old copy of <code>static/</code>.</td><td>Copy the project to spark-c again (see <a href="#install-spark-c">4.1</a>). Reload the page.</td></tr>
+  <tr><td>Browser shows "connection refused" at <code>127.0.0.1:8000</code></td><td>The SSH tunnel is not running, or the server is not loaded.</td><td>Start the tunnel. Examine <code>logs/server.log</code> on spark-c.</td></tr>
+  <tr><td>Requests wait a long time</td><td>The global lock lets one generation run at a time.</td><td>Wait for the current request. A depth grid takes about 1.1 s (8B) or 0.7 s (4B) per point on spark-c.</td></tr>
 </table>
 
 <h2 id="limitations">9. Limitations</h2>
@@ -768,7 +780,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <li>The app sends at most 7 images, covering one reference and six target views.</li>
   <li>The browser must be able to play the video file. The server does not decode video files.</li>
   <li>Video was tested with 2 and 8 frames only. Longer videos (up to the 128-frame limit) were not tested.</li>
-  <li>The 4B model, multi-view and video were tested on spark3 (CUDA) only, not on MPS.</li>
+  <li>The 4B model, multi-view and video were tested on spark-c (CUDA) only, not on MPS.</li>
   <li>A distance label is a depth along the camera axis. A label with <code>~</code> is an interpolation between depth samples, not a model answer for that point.</li>
   <li>Trajectory predictions can miss the destination. The app checks clicked endpoints and reports unusable answers.</li>
   <li>The app shows the DoPoints motion codes raw. The technical report (page 51) gives their meaning: a flag, then a unit motion (dx, dy, dz). The app numbers each anchor and draws valid motion vectors in the 3D scene.</li>
@@ -789,17 +801,18 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td><code>static/app.js</code></td><td>App logic: task presets, upload and video sampling, server calls, depth, scene, views.</td></tr>
   <tr><td><code>smoke.sh</code></td><td>API smoke test: 12 single-image cases (one in batched chunks), 7 bad requests, a multi-view case and a video case.</td></tr>
   <tr><td><code>tests/e2e.py</code></td><td>Browser test (Playwright, Chrome).</td></tr>
-  <tr><td><code>results/*.json</code></td><td>8B answers saved by <code>smoke.sh</code> (last run: spark3).</td></tr>
+  <tr><td><code>results/*.json</code></td><td>8B answers saved by <code>smoke.sh</code> (last run: spark-c).</td></tr>
   <tr><td><code>results/4B/</code></td><td>4B answers (<code>MODEL=4B ./smoke.sh</code>) and 4B screenshots (<code>tests/e2e.py --model 4B</code>).</td></tr>
   <tr><td><code>moge_server.py</code></td><td>Optional dense depth server (MoGe-3 L, port 8001). <code>server.py</code> forwards <code>/api/dense_depth</code> to it.</td></tr>
+  <tr><td><code>pointdit_server.py</code></td><td>Evaluation only: PointDiT-L or -H dense depth server (DINOv3, relative depth, port 8002), same <code>POST /depth</code> answer as <code>moge_server.py</code>. The app does not use it (see <a href="#res-pointdit">7.7</a>).</td></tr>
   <tr><td><code>tests/depth_eval.py</code></td><td>Dense depth against DIODE ground truth (see <a href="#res-dense">7.5</a>).</td></tr>
   <tr><td><code>tests/depth_input_eval.py</code></td><td>Molmo3 point depth with the MoGe map as a second image, against DIODE (see <a href="#res-depth-input">7.6</a>).</td></tr>
   <tr><td><code>tests/bench_depth.py</code></td><td>Batch and multi-GPU benchmark of the depth grid (see <a href="#res-batch">7.4</a>). It needs no server.</td></tr>
-  <tr><td><code>results/gc6/</code></td><td>8B and 4B (<code>results/gc6/4B/</code>) answers of the gc6 smoke test on 2026-12-07.</td></tr>
+  <tr><td><code>results/gpu-c/</code></td><td>8B and 4B (<code>results/gpu-c/4B/</code>) answers of the gpu-c smoke test on 2026-12-07.</td></tr>
   <tr><td><code>results/m4max/</code></td><td>Answers and screenshots of the M4 Max run on 2026-12-06.</td></tr>
   <tr><td><code>results/shots/*.png</code></td><td>Screenshots saved by <code>tests/e2e.py</code>.</td></tr>
-  <tr><td><code>logs/server.log</code> (spark3)</td><td>Server log of the tmux session.</td></tr>
-  <tr><td><code>.hf_modules/</code> (spark3)</td><td>Model code cache, set by <code>HF_MODULES_CACHE</code>.</td></tr>
+  <tr><td><code>logs/server.log</code> (spark-c)</td><td>Server log of the tmux session.</td></tr>
+  <tr><td><code>.hf_modules/</code> (spark-c)</td><td>Model code cache, set by <code>HF_MODULES_CACHE</code>.</td></tr>
   <tr><td><code>test-images/</code></td><td>scikit-image and COCO test images, and the test clip <code>coffee_pan.mp4</code>. Sources and licenses: <code>test-images/SOURCES.md</code>.</td></tr>
   <tr><td><code>tasks/lessons.md</code></td><td>Past mistakes.</td></tr>
   <tr><td><code>tasks/todo.md</code></td><td>Plan and status of each change.</td></tr>

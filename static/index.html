@@ -66,7 +66,7 @@
 
   <label for="grid">Depth grid (N×N points per depth pass)</label>
   <div class="row"><input type="number" id="grid" min="2" max="32" value="8"><button id="depth">Detect depth</button></div>
-  <div class="hint">Molmo3 gives metric depth at points, not a dense map. "Detect depth" asks for the camera FoV, then the depth at an N×N grid, and builds a surface from those samples. About 1.1 s per point (8B) or 0.7 s (4B) on spark3; the bar shows the progress.</div>
+  <div class="hint">Molmo3 gives metric depth at points, not a dense map. "Detect depth" asks for the camera FoV, then the depth at an N×N grid, and builds a surface from those samples. About 1.1 s per point (8B) or 0.7 s (4B) on spark-c; the bar shows the progress.</div>
 
   <div id="status"></div>
   <progress id="depthBar" max="1" hidden></progress>
