@@ -1,6 +1,6 @@
 # Dense depth and splats: setup, use, before and after
 
-Last updated: 2026-12-08. All results come from recorded runs on `gc6` (RTX PRO 6000, Molmo3-8B). Background and the literature: [LITERATURE.md](LITERATURE.md).
+Last updated: 2026-12-10. Sections 1–10 come from recorded runs on `gpu-c` (RTX PRO 6000, Molmo3-8B). Section 11 (PointDiT, a DINOv3-based alternative to MoGe, not adopted) comes from runs on spark-c (DGX Spark) and gpu-b (RTX PRO 6000). Background and the literature: [LITERATURE.md](LITERATURE.md).
 
 ## 1. What it does
 
@@ -24,38 +24,38 @@ image ──► Molmo3 (server.py, port 8000) ──► depth at N×N points ─
 | Item | Requirement |
 | --- | --- |
 | `server.py` | As before (Molmo3, any of CUDA, MPS, CPU). |
-| `moge_server.py` | Linux and an NVIDIA GPU (MoGe-3 needs Triton). Tested on gc6 only. It downloads 1.4 GB of weights on the first start. |
+| `moge_server.py` | Linux and an NVIDIA GPU (MoGe-3 needs Triton). Tested on gpu-c only. It downloads 1.4 GB of weights on the first start. |
 | Versions | `moge_server.py` has its own pins: torch 2.14.1 and MoGe commit `74fbce0`. Do not add MoGe to `server.py`: its pins (torch 2.11, transformers 5.5.3) must not change. |
 
 The dense depth server is optional. Without it, the app uses IDW and works as before.
 
 ## 3. Start the servers
 
-Do these steps on a GPU node (the example is gc6). Use two GPUs: one for Molmo3, one for MoGe.
+Do these steps on a GPU node (the example is gpu-c). Use two GPUs: one for Molmo3, one for MoGe.
 
 1. Copy the project to the node:
    ```bash
-   rsync -a --exclude .git --exclude results --exclude logs --exclude .DS_Store --exclude .claude ./ gc6:molmo3/
+   rsync -a --exclude .git --exclude results --exclude logs --exclude .DS_Store --exclude .claude ./ gpu-c:molmo3/
    ```
 2. Start the dense depth server on GPU 1:
    ```bash
-   ssh gc6 'cd ~/molmo3 && mkdir -p logs && tmux new -d -s moge \
+   ssh gpu-c 'cd ~/molmo3 && mkdir -p logs && tmux new -d -s moge \
      "env -u LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES=1 PATH=\$HOME/.local/bin:\$PATH HF_HOME=/opt/dlami/nvme/molmo3-hf ./moge_server.py > logs/moge.log 2>&1"'
    ```
 3. Start the Molmo3 server on GPU 0:
    ```bash
-   ssh gc6 'cd ~/molmo3 && tmux new -d -s molmo3 \
+   ssh gpu-c 'cd ~/molmo3 && tmux new -d -s molmo3 \
      "env -u LD_LIBRARY_PATH CUDA_VISIBLE_DEVICES=0 PATH=\$HOME/.local/bin:\$PATH HF_HOME=/opt/dlami/nvme/molmo3-hf ./server.py > logs/server.log 2>&1"'
    ```
 4. Wait for `Uvicorn running` in both logs (`logs/moge.log`, `logs/server.log`).
 5. Check the dense depth endpoint through `server.py`:
    ```bash
-   ssh gc6 'cd ~/molmo3 && curl -s -F image=@test-images/sk_coffee.png http://127.0.0.1:8000/api/dense_depth | head -c 80'
+   ssh gpu-c 'cd ~/molmo3 && curl -s -F image=@test-images/sk_coffee.png http://127.0.0.1:8000/api/dense_depth | head -c 80'
    ```
    The first call takes about 10 s (kernel compile). Then each call takes about 0.1 s.
 6. On the workstation, start the tunnel:
    ```bash
-   ssh -N -L 8000:127.0.0.1:8000 gc6
+   ssh -N -L 8000:127.0.0.1:8000 gpu-c
    ```
 7. Open http://127.0.0.1:8000.
 
@@ -114,7 +114,7 @@ The dense map takes about 0.1 s and runs while Molmo3 generates, so "Detect dept
 
 ### 5.5 Street photo: find the trash cans and their distance
 
-Photo: [`test-images/trash_cans.jpeg`](../test-images/trash_cans.jpeg) (3024×4032, portrait; house numbers and licence plates blurred, metadata removed). Run on gc6 with 8B and the dense depth server.
+Photo: [`test-images/trash_cans.jpeg`](../test-images/trash_cans.jpeg) (3024×4032, portrait; house numbers and licence plates blurred, metadata removed). Run on gpu-c with 8B and the dense depth server.
 
 1. Upload `trash_cans.jpeg`.
 2. Set **Depth grid** to 16 and click **Detect depth**.
@@ -214,13 +214,27 @@ The summary (`results/depth-eval/summary-grid6.json`, all 100 frames):
 
 The evaluation compares the surfaces against DIODE val (dense laser depth).
 
-1. Put DIODE val frames on the GPU node (`*_depth.npy`, `*_depth_mask.npy` and `.png` side by side, any subset). On gc6 a seeded subset of 50 indoor and 50 outdoor frames is at `/opt/dlami/nvme/diode`.
+1. Put DIODE val frames on the GPU node (`*_depth.npy`, `*_depth_mask.npy` and `.png` side by side, any subset). On gpu-c a seeded subset of 50 indoor and 50 outdoor frames is at `/opt/dlami/nvme/diode`.
 2. Start both servers (section 3).
 3. Run on the node:
    ```bash
    tests/depth_eval.py --grid 6 --data /opt/dlami/nvme/diode
    ```
 4. Read `results/depth-eval/rows-grid6.json` (one row per frame) and `summary-grid6.json`.
+
+To compare several dense sidecars on the same Molmo3 points, name them with `--dense` (each is queried directly with
+`POST /depth`, not through `server.py`) and use a new `--out` folder:
+
+```bash
+tests/depth_eval.py --grid 6 --data /opt/dlami/nvme/diode \
+  --dense moge=http://127.0.0.1:8001,pditL=http://127.0.0.1:8002,pditH=http://127.0.0.1:8003 \
+  --out results/depth-eval-pointdit
+```
+
+For each map NAME the rows are `NAME` (metric maps only), `NAME_s` (one scale from the Molmo3 points, as the app),
+`NAME_ab` (robust affine fit a·map + b to the Molmo3 points), `NAME_oracle_s` and `NAME_oracle_ab` (fits to the ground
+truth). The old row name `oracle` (in `results/depth-eval/`) is now `moge_oracle_s`. A frame is scored on the pixels that
+every map covers.
 
 It takes about 11 s per frame (the Molmo3 requests). A rerun skips the frames already in `rows-grid6.json`.
 
@@ -235,7 +249,7 @@ tests/e2e.py --dense    # also fails if there is no dense depth
 
 - Outdoors, Molmo3 sometimes gives a scale 2 to 3 times too large (far scenes). The one factor then makes the whole map too far. On average error outdoors, MoGe alone is better (AbsRel 0.371 against 0.642).
 - The mesh still joins objects to the background with long triangles. Use "Splats" to see the edges.
-- `moge_server.py` was tested on gc6 only. It was not tested on spark3 or on the Mac.
+- `moge_server.py` was tested on gpu-c, gpu-b and spark-c, not on the Mac. On spark-c `~/.triton/cache` is owned by root, so start it with `TRITON_CACHE_DIR=$HOME/GWorkspace/molmo3/.triton_cache` (otherwise every request fails with HTTP 500, `PermissionError`).
 - One stray far patch shows at the top right of the coffee image (5.2). It is not explained.
 
 ## 10. Stop
@@ -243,5 +257,76 @@ tests/e2e.py --dense    # also fails if there is no dense depth
 1. Press Ctrl-C in the tunnel terminal.
 2. Stop both servers:
    ```bash
-   ssh gc6 'tmux kill-session -t moge; tmux kill-session -t molmo3'
+   ssh gpu-c 'tmux kill-session -t moge; tmux kill-session -t molmo3'
    ```
+
+## 11. PointDiT sidecar (evaluation only, not used by the app)
+
+`pointdit_server.py` serves [PointDiT](https://github.com/google-research/pointdit) (ICML 2026, a DINOv3-based point-map model)
+with the same `POST /depth` contract as `moge_server.py`. It was built to test whether a DINOv3 encoder gives a better
+dense map than MoGe-3 (DINOv2). It does not: tie indoors, worse outdoors, the same on two machines. The app keeps MoGe-3 L
+× s. Full results: [LITERATURE.md, section 8](LITERATURE.md#8-result-pointdit-dinov3-as-the-dense-model-2026-12-10).
+
+### 11.1 How it differs from `moge_server.py`
+
+| | `moge_server.py` | `pointdit_server.py` |
+| --- | --- | --- |
+| Model | MoGe-3 L (DINOv2), fp16 | PointDiT-L/16 or PointDiT-H/16 (DINOv3), bf16, 3 Euler steps |
+| Depth | metric (m) | **relative**: true depth = a·depth + b, a and b unknown (`"relative": true`) |
+| FoV | `hfov` in degrees | `hfov: null` |
+| Answer extras | — | `"model": "PointDiT-L"` or `"PointDiT-H"` |
+| Port | 8001 | 8002 by default (8003 for H in the runs here) |
+| Weights | downloaded on first start (1.4 GB) | gated DINOv3 weights, fetched by hand (11.2) |
+| GPU memory serving | 1.6–2.0 GB | 3.2–3.5 GB (L), 7.4–7.7 GB (H) |
+| Warm request, spark-c / gpu-b | 0.41–0.43 s / 0.12–0.14 s | L 0.17 s / 0.10 s, H 0.36 s / 0.12–0.13 s |
+
+The app (`static/app.js`) fits one scale factor and shows the label "MoGe-3 L". It cannot use a relative map as it is:
+it would need an affine fit and a label from `model`. That change was not made, because the gate failed.
+
+### 11.2 Requirements
+
+1. A PointDiT checkout next to this project (`../pointdit`, or set `POINTDIT_DIR`), on branch `fix/wild-images-exif`
+   or later (without it, phone photos with an EXIF rotation are predicted sideways). It is read only.
+2. The DINOv3 code in `../pointdit/third_party/dinov3` (`git clone https://github.com/facebookresearch/dinov3.git`).
+3. In `../pointdit/pretrained/`: `pointditl-512-mixdata-nodinov3-240c1a4f.pth` and/or
+   `pointdith-512-mixdata-nodinov3-cb01dd3b.pth` (Hugging Face `haofeixu/pointdit`).
+4. In `../pointdit/pretrained/dinov3/` (or `DINOV3_WEIGHTS_DIR`): the DINOv3 weights under their exact upstream names,
+   `dinov3_vitl16_pretrain_lvd1689m-*.pth` (L) and `dinov3_vith16plus_pretrain_lvd1689m-*.pth` (H). They are gated: ask
+   Meta for access; the signed download links in the e-mail expire. The DINOv3 License forbids redistribution, so never
+   copy them into this repository or any published place.
+5. Linux and an NVIDIA GPU. `uv` resolves its own environment (torch 2.14.1, PointDiT's requirements) on the first start.
+
+On spark-c the checkout is `~/GWorkspace/pointdit`; on gpu-b its `pretrained/` is a link to `/opt/dlami/nvme/pointdit-pretrained`.
+
+### 11.3 Start and check
+
+1. Check that the sidecar gives the same result as PointDiT's own demo (run `bash scripts/demo_l_512.sh` in the
+   PointDiT checkout first, on the same GPU model):
+   ```bash
+   ./pointdit_server.py --variant L --check \
+     ../pointdit/generation/pretrained-pointditl-512-mixdata-nodinov3-240c1a4f/demo/sample_pointcloud.ply \
+     ../pointdit/assets/demo/sample.png
+   ```
+   It prints `check: N points, max |dz| 0.00e+00 …` and `CHECK_OK`. A count mismatch means the .ply came from another GPU
+   model (bf16 moves a few pixels across the sky and edge masks).
+2. Start the servers (gc nodes: add `env -u LD_LIBRARY_PATH`, else `import torch` hangs):
+   ```bash
+   CUDA_VISIBLE_DEVICES=1 ./pointdit_server.py --variant L --port 8002 > logs/pointdit_L.log 2>&1
+   CUDA_VISIBLE_DEVICES=1 ./pointdit_server.py --variant H --port 8003 > logs/pointdit_H.log 2>&1
+   ```
+3. Wait for `Uvicorn running`, then test:
+   ```bash
+   curl -s --data-binary @test-images/toast_bread_jam_wine.jpeg -H "Content-Type: application/octet-stream" \
+     http://127.0.0.1:8002/depth | head -c 120
+   ```
+   The first request takes about 2 s; then about 0.1–0.4 s (11.1).
+4. Run the comparison with `--dense` (section 7).
+
+### 11.4 Notes
+
+- The sidecar sets `torch.backends.cudnn.benchmark = True`, as PointDiT's `main.py`. Without it, the result on the RTX PRO
+  6000 differed from PointDiT's demo by about 50 mask pixels.
+- Sky is 0 by PointDiT's own rule (norm of the raw output > 2.9). It misses some sky (most of the sky in a street photo), so
+  outdoor maps can have sky at mid-depth.
+- The sidecar does not drop depth-edge "flying points" (PointDiT's .ply export does). MoGe's map does not either.
+- A one-shot PointDiT run (model load included) peaked at 24 GB (L) and 55 GB (H) of host memory on a DGX Spark.

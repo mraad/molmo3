@@ -4,16 +4,21 @@
 # [tool.uv]
 # exclude-newer = "2026-12-07T00:00:00Z"
 # ///
-"""Dense depth vs Molmo3 points on DIODE val (dense laser ground truth). Needs server.py and moge_server.py running.
+"""Dense depth vs Molmo3 points on DIODE val (dense laser ground truth). Needs server.py and the dense sidecar(s) running.
 
     tests/depth_eval.py [--data DIR] [--url http://127.0.0.1:8000] [--grid 6] [--out results/depth-eval]
+                        [--dense moge=http://127.0.0.1:8001,pditL=http://127.0.0.1:8002,...]
 
-Per frame, the same requests as the app's "Detect depth" (FoV, then an N×N depth grid with chunk 36), plus /api/dense_depth.
-Scored on the pixels every method covers (DIODE valid ∩ MoGe valid ∩ grid cells with a Molmo3 depth):
-- idw:     Molmo3 points + IDW, an exact port of app.js interpolateDepth (the app today)
-- moge:    MoGe-3 L metric depth alone
-- moge_s:  MoGe-3 L × s, s = median(Molmo3 depth / MoGe depth) at the Molmo3 points (one scale, no ground truth)
-- oracle:  MoGe-3 L × median(gt) / median(MoGe): the best any single scale can do (uses ground truth)
+Per frame, the same requests as the app's "Detect depth" (FoV, then an N×N depth grid with chunk 36), plus one dense map per
+sidecar: without --dense, server.py's /api/dense_depth (named moge); with --dense, POST /depth on each sidecar directly, so
+all maps share one set of Molmo3 samples. Scored on the pixels every method covers (DIODE valid ∩ every dense map valid ∩ grid
+cells with a Molmo3 depth). Rows, for each dense map NAME:
+- idw:              Molmo3 points + IDW, an exact port of app.js interpolateDepth (the app today)
+- NAME:             the map alone (metric maps only; a "relative": true map has no units)
+- NAME_s:           map × s, s = median(Molmo3 depth / map) at the Molmo3 points (one scale, no ground truth; the app today)
+- NAME_ab:          a·map + b, robust (L1) fit to the Molmo3 points (no ground truth; needed for relative maps)
+- NAME_oracle_s:    map × median(gt) / median(map): the best any single scale can do (uses ground truth)
+- NAME_oracle_ab:   least-squares a·map + b to the ground truth: the best any affine fit can do (uses ground truth)
 `--data` holds DIODE val frames as */*/*/*_depth.npy with the .png and _depth_mask.npy beside them (any subset).
 Rows are saved after each frame; a rerun skips frames already in rows.json.
 """
@@ -28,8 +33,10 @@ ap.add_argument("--url", default="http://127.0.0.1:8000")
 ap.add_argument("--grid", type=int, default=6)
 ap.add_argument("--model", default="8B")
 ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "results", "depth-eval"))
+ap.add_argument("--dense", default="", help="name=url,... dense sidecars to query directly (default: moge via server.py)")
 a = ap.parse_args()
-DEPTH_CHUNK, METHODS = 36, ("idw", "moge", "moge_s", "oracle")
+DEPTH_CHUNK = 36
+DENSE = dict(kv.split("=", 1) for kv in a.dense.split(",")) if a.dense else {"moge": None}
 
 
 def idw(us, vs, su, sv, sd):
@@ -60,7 +67,29 @@ assert np.allclose(idw(np.array([.4, .9, .75]), np.array([.5, .9, .25]), *_s), [
 assert np.isclose(bilinear(np.array([[1., 2.], [1., 2.]]), np.array([.5]), np.array([.5]))[0][0], 1.5)
 
 
+def fit_affine(m, d, iters=30):
+    """Robust (L1, by IRLS) a, b with a·m + b ≈ d; None with fewer than 3 points or a fit that is not increasing."""
+    if len(m) < 3:
+        return None
+    A = np.stack([m, np.ones_like(m)], 1)
+    x = np.linalg.lstsq(A, d, rcond=None)[0]
+    eps = 1e-3 * max(float(np.median(np.abs(d))), 1e-6)
+    for _ in range(iters):
+        w = 1 / np.maximum(np.abs(A @ x - d), eps)
+        x = np.linalg.lstsq(A * w[:, None] ** 0.5, d * w ** 0.5, rcond=None)[0]
+    return (float(x[0]), float(x[1])) if x[0] > 0 else None
+
+
+# Self-check: the L1 fit ignores a gross outlier that pulls least squares off.
+_m = np.arange(1.0, 11.0)
+_d = 2 * _m + 1
+_d[3] = 50
+_ab = fit_affine(_m, _d)
+assert _ab is not None and np.allclose(_ab, (2, 1), atol=1e-2) and fit_affine(_m[:2], _d[:2]) is None
+
+
 def metrics(p, g):
+    p = np.maximum(p, 1e-3)  # an affine fit can go <= 0 on a few pixels; keep the ratio test meaningful
     r = np.maximum(p / g, g / p)
     return {"abs_rel": float(np.mean(np.abs(p - g) / g)), "delta1": float(np.mean(r < 1.25)), "scale": float(np.median(p) / np.median(g))}
 
@@ -88,46 +117,68 @@ def frame(path):
     pts = [c for e in doc.get("multi_modal", []) if e["type"] == "points_3d" for c in e["coordinates"]
            if c.get("depth", 0) > 0 and math.isfinite(c["x_norm"]) and math.isfinite(c["y_norm"])]
     t1 = time.time()
-    dd = requests.post(f"{a.url}/api/dense_depth", files={"image": ("f.png", png, "image/png")}, timeout=300)
-    dd.raise_for_status()
-    dd = dd.json()
-    dmap = np.frombuffer(base64.b64decode(dd["depth"]), np.float16).reshape(dd["h"], dd["w"]).astype(np.float32)
-    t2 = time.time()
     row = {"frame": os.path.basename(path), "scene": "indoor" if "/indoors/" in path else "outdoor", "molmo_points": len(pts),
-           "grid": n * n, "molmo_hfov": fov and fov["hfov"], "moge_hfov": dd["hfov"], "gt_hfov": 60.0,
-           "molmo_s": round(t1 - t0, 2), "moge_s_time": round(t2 - t1, 3)}
+           "grid": n * n, "molmo_hfov": fov and fov["hfov"], "gt_hfov": 60.0, "molmo_s": round(t1 - t0, 2)}
+    maps = {}  # name -> (map, relative)
+    for name, url in DENSE.items():
+        t = time.time()
+        dd = (requests.post(f"{url}/depth", data=png, headers={"Content-Type": "application/octet-stream"}, timeout=300)
+              if url else requests.post(f"{a.url}/api/dense_depth", files={"image": ("f.png", png, "image/png")}, timeout=300))
+        dd.raise_for_status()
+        dd = dd.json()
+        maps[name] = (np.frombuffer(base64.b64decode(dd["depth"]), np.float16).reshape(dd["h"], dd["w"]).astype(np.float32),
+                      bool(dd.get("relative")))
+        row[f"{name}_hfov"], row[f"{name}_seconds"] = dd.get("hfov"), round(time.time() - t, 3)
     if not pts:
         return row
     su, sv, sd = (np.array([c[k] for c in pts], dtype=np.float64) for k in ("x_norm", "y_norm", "depth"))
-    # Molmo3 points against the ground truth at their pixels (nearest), and MoGe at the same points.
+    # Molmo3 points against the ground truth at their pixels (nearest), and each metric map at the same points.
     px, py = np.minimum((su * W).astype(int), W - 1), np.minimum((sv * H).astype(int), H - 1)
     ok = gmask[py, px]
-    mo, mok = bilinear(dmap, su, sv)
     if ok.any():
         row["molmo_points_abs_rel"] = float(np.median(np.abs(sd[ok] - gt[py, px][ok]) / gt[py, px][ok]))
-    if (ok & mok).any():
-        row["moge_points_abs_rel"] = float(np.median(np.abs(mo[ok & mok] - gt[py, px][ok & mok]) / gt[py, px][ok & mok]))
-    s = float(np.median(sd[mok] / mo[mok])) if mok.any() else None
-    row["fit_scale"] = s
+    fits = {}  # name -> (s, (a, b) or None), fitted to the Molmo3 points only
+    for name, (dmap, rel) in maps.items():
+        mo, mok = bilinear(dmap, su, sv)
+        if (ok & mok).any() and not rel:
+            row[f"{name}_points_abs_rel"] = float(np.median(np.abs(mo[ok & mok] - gt[py, px][ok & mok]) / gt[py, px][ok & mok]))
+        if mok.any():
+            fits[name] = (float(np.median(sd[mok] / mo[mok])), fit_affine(mo[mok], sd[mok]))
+            row[f"{name}_fit"] = fits[name]
     # Pixels every method covers.
     ys, xs = np.mgrid[0:H, 0:W]
     us, vs = ((xs + 0.5) / W).ravel(), ((ys + 0.5) / H).ravel()
     cells = np.zeros(n * n, bool)
     cells[np.minimum((sv * n).astype(int), n - 1) * n + np.minimum((su * n).astype(int), n - 1)] = True
     in_cell = cells[np.minimum((vs * n).astype(int), n - 1) * n + np.minimum((us * n).astype(int), n - 1)]
-    moge, mvalid = bilinear(dmap, us, vs)
-    common = gmask.ravel() & mvalid & in_cell
+    dense = {name: bilinear(dmap, us, vs) for name, (dmap, _) in maps.items()}
+    common = gmask.ravel() & in_cell
+    for name, (_, valid) in dense.items():
+        common &= valid
+        row[f"{name}_coverage"] = float((gmask.ravel() & valid).sum() / gmask.sum())
     row["pixels"] = int(common.sum())
-    row["moge_coverage"] = float((gmask.ravel() & mvalid).sum() / gmask.sum())
-    if s is None or row["pixels"] < 100:
+    if len(fits) < len(maps) or row["pixels"] < 100:
         return row
-    g, m = gt.ravel()[common], moge[common]
+    g = gt.ravel()[common]
     pred = {"idw": np.concatenate([idw(us[common][k:k + 50000], vs[common][k:k + 50000], su, sv, sd)
-                                   for k in range(0, len(g), 50000)]),
-            "moge": m, "moge_s": m * s, "oracle": m * np.median(g) / np.median(m)}
+                                   for k in range(0, len(g), 50000)])}
+    for name, (dvals, _) in dense.items():
+        m, (s, ab) = dvals[common], fits[name]
+        if not maps[name][1]:
+            pred[name] = m
+        pred[f"{name}_s"] = m * s
+        pred[f"{name}_ab"] = m * ab[0] + ab[1] if ab else m * s  # no increasing fit: fall back to the scale
+        pred[f"{name}_oracle_s"] = m * np.median(g) / np.median(m)
+        oa = np.linalg.lstsq(np.stack([m, np.ones_like(m)], 1), g, rcond=None)[0]
+        pred[f"{name}_oracle_ab"] = m * oa[0] + oa[1]
     for k, p in pred.items():
         row[k] = metrics(p, g)
     return row
+
+
+def methods(rows):
+    """Scored method names in first-seen order (rows hold a metrics dict under each)."""
+    return list(dict.fromkeys(k for r in rows for k, v in r.items() if isinstance(v, dict) and "abs_rel" in v))
 
 
 def summary(rows):
@@ -137,15 +188,18 @@ def summary(rows):
         if not grp:
             continue
         s: dict = {"n": len(grp), "frames_without_score": sum(1 for r in rows if "idw" not in r and scene in ("all", r["scene"]))}
-        for k in METHODS:
+        for k in methods(grp):
             s[k] = {m: round(statistics.mean(r[k][m] for r in grp), 3) for m in ("abs_rel", "delta1")}
             s[k]["fail_rate"] = round(sum(r[k]["delta1"] < 0.5 for r in grp) / len(grp), 3)  # arXiv 2611.20518: fail = δ1 < 0.5
             s[k]["median_abs_log_scale"] = round(statistics.median(abs(math.log(r[k]["scale"])) for r in grp), 3)
-        for k in ("molmo_points_abs_rel", "moge_points_abs_rel"):
+        for k in dict.fromkeys(k for r in grp for k in r if k.endswith("_points_abs_rel")):
             v = [r[k] for r in grp if k in r]
             s[k + "_median"] = round(statistics.median(v), 3) if v else None
         s["molmo_point_coverage"] = round(statistics.mean(r["molmo_points"] / r["grid"] for r in grp), 3)
         s["molmo_seconds_mean"] = round(statistics.mean(r["molmo_s"] for r in grp), 2)
+        for name in DENSE:
+            v = [r[f"{name}_seconds"] for r in grp if f"{name}_seconds" in r]
+            s[f"{name}_seconds_mean"] = round(statistics.mean(v), 3) if v else None
         out[scene] = s
     return out
 
@@ -162,7 +216,7 @@ for i, p in enumerate(paths):
     r = frame(p)
     rows.append(r)
     json.dump(rows, open(rows_path, "w"), indent=1)
-    sc = " ".join(f"{k} {r[k]['delta1']:.2f}" for k in METHODS if k in r)
+    sc = " ".join(f"{k} {r[k]['delta1']:.2f}" for k in methods([r]))
     print(f"{i + 1:3d}/{len(paths)} {r['scene']:7s} pts {r['molmo_points']:2d}/{r['grid']} {r['molmo_s']:5.1f}s  δ1: {sc}", flush=True)
 s = summary(rows)
 json.dump(s, open(os.path.join(a.out, f"summary-grid{a.grid}.json"), "w"), indent=1)

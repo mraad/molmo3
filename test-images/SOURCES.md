@@ -63,7 +63,7 @@ Ground truth printed by the script (depth of each object's bounding-box center a
 ## photoreal_toast.png
 
 Made in this project, no outside assets: `test-images/make_photoreal.py` renders the same subject with Blender 5.0.1 Cycles
-(path tracing, 512 samples, OptiX denoise; about 18 s on one RTX PRO 6000 of gc6): oak counter, subway-tile wall, brushed-steel
+(path tracing, 512 samples, OptiX denoise; about 18 s on one RTX PRO 6000 of gpu-c): oak counter, subway-tile wall, brushed-steel
 toaster with real slots, two slices of bread on a ceramic plate, a glass jar of strawberry jam with a gingham lid, window light,
 42 mm lens at f/4 focused on the bread, then a slight vignette and sensor grain. 1600x1200 px. Run it on a GPU node with
 `env -u LD_LIBRARY_PATH`. Ground truth printed by the script:

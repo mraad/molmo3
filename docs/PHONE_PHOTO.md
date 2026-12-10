@@ -47,9 +47,9 @@ Give step-by-step instructions, with points, to load two slices of plain bread, 
 
 The model selects its own points for this task. You can run it immediately after upload. Depth detection is optional.
 
-<img src="images/phone-toaster-spark3.jpg" width="700" alt="Actual 8B browser result on spark3. The portrait photograph shows numbered points on the slices, the toaster top, and the round knob.">
+<img src="images/phone-toaster-spark-c.jpg" width="700" alt="Actual 8B browser result on spark-c. The portrait photograph shows numbered points on the slices, the toaster top, and the round knob.">
 
-*Figure 2. Recorded 8B result. The final marker is on the knob. Use Figure 1 to identify the lever.* [Open the result image](images/phone-toaster-spark3.jpg)
+*Figure 2. Recorded 8B result. The final marker is on the knob. Use Figure 1 to identify the lever.* [Open the result image](images/phone-toaster-spark-c.jpg)
 
 ## Check each marker
 
@@ -109,7 +109,7 @@ A **trajectory** contains ordered waypoints. To request a path for one slice:
 
 The app checks each returned endpoint against the corresponding click. A path can reach both endpoints and still contain an incorrect intermediate waypoint.
 
-## Compare the recorded spark3 results
+## Compare the recorded spark-c results
 
 Both checkpoints received the same photograph and prompt. The positions below are rounded normalized coordinates. The reported times cover model generation on this run.
 
@@ -141,7 +141,7 @@ Run these commands from the project directory with a server already running. The
    MODEL=4B OUT=results/phone-check/4B ./smoke.sh
    ```
 
-3. Run the browser test on the workstation through the spark3 tunnel.
+3. Run the browser test on the workstation through the spark-c tunnel.
 
    ```bash
    tests/e2e.py --model 8B --url http://127.0.0.1:8000/ --shots results/phone-check/browser-8B
