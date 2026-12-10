@@ -285,8 +285,8 @@ it would need an affine fit and a label from `model`. That change was not made, 
 
 ### 11.2 Requirements
 
-1. A PointDiT checkout next to this project (`../pointdit`, or set `POINTDIT_DIR`), on branch `fix/wild-images-exif`
-   or later (without it, phone photos with an EXIF rotation are predicted sideways). It is read only.
+1. A PointDiT checkout next to this project (`../pointdit`, or set `POINTDIT_DIR`), on branch `fix/wild-images-exif` of the fork https://github.com/mraad/pointdit
+   (without it, phone photos with an EXIF rotation are predicted sideways). It is read only.
 2. The DINOv3 code in `../pointdit/third_party/dinov3` (`git clone https://github.com/facebookresearch/dinov3.git`).
 3. In `../pointdit/pretrained/`: `pointditl-512-mixdata-nodinov3-240c1a4f.pth` and/or
    `pointdith-512-mixdata-nodinov3-cb01dd3b.pth` (Hugging Face `haofeixu/pointdit`).

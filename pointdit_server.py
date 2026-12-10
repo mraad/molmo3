@@ -17,7 +17,7 @@
     ./pointdit_server.py --variant L --check PLY IMAGE   # self-check against a PointDiT demo point cloud, then exit
 
 Its own process for the same reason as moge_server.py (server.py's pins must not move). PointDiT is loaded read-only from a
-sibling checkout (`POINTDIT_DIR`, default ../pointdit, branch fix/wild-images-exif or later) with the released checkpoint in
+sibling checkout (`POINTDIT_DIR`, default ../pointdit, branch fix/wild-images-exif of github.com/mraad/pointdit) with the released checkpoint in
 its pretrained/ and the gated DINOv3 weights in pretrained/dinov3/ (or `DINOV3_WEIGHTS_DIR`). Linux + NVIDIA only.
 
 POST /depth: body = image bytes (EXIF orientation applied). Answer: {"w", "h", "hfov": null, "depth": base64 float16
@@ -28,6 +28,7 @@ true depth = a * depth + b with unknown a > 0 and b. The map is shifted only far
 output > 2.9) and non-finite pixels are 0.
 """
 import argparse, base64, glob, io, os, sys
+from typing import cast
 
 import numpy as np
 import torch
@@ -88,7 +89,8 @@ def predict(im):
     if (h, w) != (H, W):
         x = F.interpolate(x, size=(h, w), mode="bilinear", align_corners=False)
     with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-        pc = model.generate(x).float()[0]
+        # generate returns a (tensor, steps) tuple only with return_intermediate_steps=True
+        pc = cast(torch.Tensor, model.generate(x)).float()[0]
     sky = pc.norm(dim=0) > pargs.remove_sky_threshold
     return pc, sky
 
