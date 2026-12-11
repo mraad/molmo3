@@ -98,7 +98,7 @@ Facts from the street-photo run: ~660k sky pixels remain at mid-depth. `--remove
 > 2.9); the model just did not place that sky past the threshold. The demo .ply also drops depth-edge "flying points".
 
 Setup (spark-c)
-- [x] Sibling checkout `~/GWorkspace/pointdit` at branch `fix/wild-images-exif` (b94d538: EXIF orientation; without it phone
+- [x] Sibling checkout `~/GWorkspace/pointdit` at branch `fix/wild-images-exif` (cb65cb9: EXIF orientation; without it phone
       photos come out sideways), rsync from the Mac, read-only for molmo3, `third_party/dinov3` clone, PointDiT-L
       + H checkpoints and DINOv3 ViT-L / ViT-H+ weights copied from spark-b. Weights never enter the molmo3 repo (DINOv3 License).
 Sidecar

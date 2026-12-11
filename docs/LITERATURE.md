@@ -295,7 +295,7 @@ changes nothing: there the sidecar matches PointDiT's demo exactly both without 
   still matched on the GB10 but differed by about 51 (L) and 54 (H) mask pixels on the RTX PRO 6000; with it, the check is
   exact on both GPU types, for L and H (checked after the change on gpu-b and spark-c).
 - **EXIF.** PointDiT's wild-image loader ignored the EXIF orientation, so phone photos (e.g. `test-images/toast_bread_jam_wine.jpeg`,
-  orientation 6) were predicted sideways. Fixed in branch `fix/wild-images-exif` (commit `b94d538`) of the fork https://github.com/mraad/pointdit;
+  orientation 6) were predicted sideways. Fixed in branch `fix/wild-images-exif` (commit `cb65cb9`) of the fork https://github.com/mraad/pointdit;
   the sidecar also applies `ImageOps.exif_transpose` itself.
 - **Sky.** PointDiT's sky rule is on by default (norm of the raw output > 2.9). On the street photo it missed most of the sky
   (~660k pixels left at mid-depth), so sky is not reliably 0 outdoors.
