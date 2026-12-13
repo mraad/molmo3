@@ -473,7 +473,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <figcaption>Figure 6. "Multi-view point" on the stereo pair <code>sk_motorcycle_left.png</code> and <code>sk_motorcycle_right.png</code> (8B on spark-c, 3.7 s). The click was on the headlight in image 1 at (0.725, 0.31). The model put the point in image 2 at (0.652, 0.3125): the same row, 54 px to the left.</figcaption>
 </figure>
 <p><strong>Reconstruct views</strong> builds a separate sparse 3D scene from 2–7 overlapping photos.
-CPU PyCOLMAP estimates the cameras and points. PyCOLMAP 4.2.1 has no Linux aarch64 wheel, so this does not run on spark-c (DGX Spark); the server returns 503 there. Gold marks the first camera. Select <strong>Estimate scale</strong>
+CPU PyCOLMAP estimates the cameras and points. PyCOLMAP 4.2.1 has no Linux aarch64 wheel, so this does not run on spark-c (DGX Spark); the server returns 503 there. Photos that do not all overlap give 422. A reconstruction that runs longer than 180 s gives 504, and the server stops it. Gold marks the first camera. Select <strong>Estimate scale</strong>
 to ask Molmo3 for depths at matched features. The distance between cameras is an estimate.
 Try the bundled Notre-Dame pair or the optional <a href="../README.md#reconstruct-overlapping-photos">Château de Sceaux example</a>.</p>
 <figure><img src="images/notre-dame-metric.png" alt="Notre-Dame point cloud reconstructed from two photos">
