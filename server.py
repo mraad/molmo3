@@ -16,7 +16,7 @@
 `--model` is loaded at startup; the other one loads on the first request that names it.
 Device: CUDA if present, else Apple MPS, else CPU.
 """
-import argparse, base64, io, json, os, re, subprocess, tempfile, threading, time, urllib.error, urllib.request
+import argparse, base64, io, json, os, re, signal, subprocess, tempfile, threading, time, urllib.error, urllib.request
 
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")  # CPU fallback for any op MPS lacks
 
@@ -307,15 +307,22 @@ def reconstruct(image: list[UploadFile] = File(...)):
             except (OSError, ValueError, Image.DecompressionBombError):
                 raise HTTPException(400, "cannot decode image")
         try:
-            result = subprocess.run(["uv", "run", "--script", os.path.join(os.path.dirname(__file__), "sfm.py"), root],
-                                    stdout=subprocess.PIPE, timeout=180, check=True)
-        except subprocess.TimeoutExpired:
-            raise HTTPException(504, "reconstruction timed out")
+            # Own process group: uv does not forward SIGKILL, so killing uv alone leaves the sfm.py worker running.
+            p = subprocess.Popen(["uv", "run", "--script", os.path.join(os.path.dirname(__file__), "sfm.py"), root],
+                                 stdout=subprocess.PIPE, start_new_session=True)
+            try:
+                out, _ = p.communicate(timeout=180)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)  # the whole group dies before the lock and temp dir are released
+                p.communicate()
+                raise HTTPException(504, "reconstruction timed out")
+            if p.returncode:
+                raise subprocess.CalledProcessError(p.returncode, p.args)
         except (OSError, subprocess.CalledProcessError):
             raise HTTPException(503, "reconstruction failed, check the server log and uv installation")
-        if not result.stdout.strip():
+        if not out.strip():
             raise HTTPException(422, "could not register all views, try overlapping photos taken from different positions")
-        return Response(result.stdout, media_type="application/json")
+        return Response(out, media_type="application/json")
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"), html=True))
