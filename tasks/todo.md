@@ -126,3 +126,25 @@ App (only if the gate passes)
 - [-] smoke.sh, tests/e2e.py (dense step, splat cut %, 10 MP street + phone photo), rsync `static/` to spark-c. SKIPPED: no app change, so nothing new to test.
 - [x] Docs (README, CLAUDE.md, docs/index.html, docs/DENSE_DEPTH.md); stop tmux jobs and tunnels. Done: README, docs/DENSE_DEPTH.md 11, LITERATURE.md 8; tmux jobs stopped on spark-c and gpu-b (no tunnels were open). Also CLAUDE.md (sidecar + --dense) and docs/index.html 7.7. The app did not change.
 Not in scope: Apollo-Spatial-VLM (revisit after the gate; its torch 2.14.1 pin matches), DINOv3 inside Molmo3 (needs retraining).
+
+## Fusion and multi-view branch
+
+- [x] Create fusion-multiview from main.
+- [x] Fix depth validity, scale parity, camera and point validation, and pin MoGe.
+- [x] Isolate evaluation runs, fix scoring, save reusable predictions and compare fusion by scene.
+- [x] Test camera estimates and speed up dense preview and rendering.
+- [x] Find reusable landmark views and integrate multi-view geometry.
+- [x] Verify and bundle CC0 examples for Notre-Dame and Florence with source credits.
+- [x] Exercise the landmark, regression tests and document results and limits.
+
+2026-12-13 local results (8B, MPS)
+
+- API smoke passed, including 12×12 batched depth, nine rejected requests, seven images and video.
+  A concurrent request displaced the old global counter during the first run. Added request IDs and verified the rerun.
+- Browser E2E passed. Deterministic preview and evaluation replay tests passed. The MoGe replies in the preview test were fixtures.
+- Notre-Dame (two CC0 photos) yielded 1,143 points, 0.33 px reprojection error and 6.37 m estimated camera separation
+  from seven matches. Sceaux (seven photos) yielded 6,602 points, 0.33 px and 24.33 m from nine matches.
+  The Sceaux 6×6 grid gave no valid depths, so Estimate scale targets triangulated features directly.
+  No surveyed baseline is available for either example.
+- Both spark-c and gpu-c failed DNS resolution. No remote deployment, live MoGe, new DIODE inference or 4B run.
+  Keep the tested median default pending held-out evaluation of the new estimators and camera alternatives.

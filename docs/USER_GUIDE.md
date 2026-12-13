@@ -227,7 +227,18 @@ Use `test-images/sk_motorcycle_left.png` and `sk_motorcycle_right.png` (a stereo
 
 **Result** (3.7 s): the click at (0.725, 0.31) in image 1 became (0.652, 0.31) in image 2: the same row, 54 px to the left. See Figure 6 in [`docs/index.html`](index.html#use-views).
 
-Only image 1 has a 3D scene. Other images show in the 2D view only.
+The original depth surface belongs to image 1. To build a shared sparse 3D scene from overlapping photos,
+choose **Reconstruct views**, then **Estimate scale**. Gold marks the first camera and blue marks the
+other cameras. The estimated distance between the first and last cameras depends on model predictions.
+Try **Notre-Dame · 2 views** with the bundled CC0 photos. On the Mac the two photos produced
+1,143 retained points with 0.33 px mean reprojection error. Molmo3-8B supplied seven depth matches.
+The 6.37 m estimate below has no surveyed reference. The photos overlap on only part of the façade.
+Use **Florence Duomo** for a separate single-image example.
+
+<img src="images/notre-dame-metric.png" width="780" alt="Notre-Dame example with a sparse façade point cloud and two camera frusta">
+
+[Photo credits](../test-images/SOURCES.md#landmark-photographs-bundled-with-the-app) ·
+[Seven-view castle walkthrough](../README.md#château-de-sceaux-example)
 
 ### 4.13 Track an object in a video
 

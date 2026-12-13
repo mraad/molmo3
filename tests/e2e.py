@@ -103,11 +103,12 @@ with sync_playwright() as p:
     assert pg.evaluate(ON_SURFACE) < 1e-6, "point not re-placed on the depth surface"
     # A depth answer without samples must keep the previous depth, not leave the mesh without samples.
     before = pg.evaluate("app.state.depth.length")
-    pg.route("**/api/generate", lambda r: r.fulfill(json={"text": "", "multi_modal": [], "seconds": 0, "new_tokens": 0, "model": "8B"}))
-    pg.click("#depth"); pg.wait_for_function(DONE, arg="Depth done")
-    assert pg.evaluate("document.getElementById('status').dataset.error") == "1", "empty depth answer not reported"
-    assert pg.evaluate("app.state.depth.length") == before, "empty depth answer replaced the depth samples"
-    pg.unroute("**/api/generate")
+    for elements in ([], [{"type": "points_3d", "coordinates": [{"x_norm": .25, "y_norm": .25, "depth": -1}]}]):
+        pg.route("**/api/generate", lambda r: r.fulfill(json={"text": "", "multi_modal": elements, "seconds": 0, "new_tokens": 0, "model": a.model}))
+        pg.click("#depth"); pg.wait_for_function(DONE, arg="Depth done")
+        assert pg.evaluate("document.getElementById('status').dataset.error") == "1", "empty depth answer not reported"
+        assert pg.evaluate("app.state.depth.length") == before, "invalid depth answer replaced the depth samples"
+        pg.unroute("**/api/generate")
     assert re.fullmatch(r"~\d+\.\d\d m", pg.evaluate(LABELS)[0]), "no estimated (~) distance label from the depth surface"
     # Splats: each sample with depth is a splat or is cut at a depth break, and the mesh hides.
     pg.click("#splatBtn"); pg.wait_for_function("app.state.splats")

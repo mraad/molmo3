@@ -78,3 +78,19 @@ toaster with real slots, two slices of bread on a ceramic plate, a glass jar of 
 
 Molmo3-8B on 2026-12-07: a 4x4 depth grid gave 16 of 16 depths (0 of 16 on `synthetic_toast.png`), but depth at the four
 object centers and "Depth of object" still gave no depth (valid flag 0). FoV estimate: 55.32° x 42.92°.
+
+## Landmark photographs bundled with the app
+
+All three photos are Wikimedia Commons 1280 px previews. Their file pages identify each photo
+as [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The previews are stored unchanged
+under `static/examples/` so loading an example does not contact Wikimedia.
+
+| Photo | Photographer | File page |
+| --- | --- | --- |
+| [Notre-Dame 1](../static/examples/notre-dame-1.jpg) | fotokoci | [West facade of Notre-Dame de Paris, 25 September 2013](https://commons.wikimedia.org/wiki/File:West_facade_of_Notre-Dame_de_Paris,_25_September_2013.jpg) |
+| [Notre-Dame 2](../static/examples/notre-dame-2.jpg) | Gary Todd | [Cathedral Notre Dame de Paris, 2016](https://commons.wikimedia.org/wiki/File:Cathedral_Notre_Dame_de_Paris_%2828036445120%29.jpg) |
+| [Florence Cathedral](../static/examples/duomo.jpg) | Jebulon | [Façade cathédrale Florence, 2011](https://commons.wikimedia.org/wiki/File:Fa%C3%A7ade_cath%C3%A9drale_Florence.jpg) |
+
+The two Paris photographs predate the 2019 fire. Only their overlapping features contribute to
+reconstruction. The Florence façade is a separate single-image example. The optional Sceaux
+collection has different licensing, described in the [README](../README.md#château-de-sceaux-example).

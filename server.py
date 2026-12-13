@@ -16,7 +16,7 @@
 `--model` is loaded at startup; the other one loads on the first request that names it.
 Device: CUDA if present, else Apple MPS, else CPU.
 """
-import argparse, base64, io, json, os, re, threading, time, urllib.error, urllib.request
+import argparse, base64, io, json, os, re, subprocess, tempfile, threading, time, urllib.error, urllib.request
 
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")  # CPU fallback for any op MPS lacks
 
@@ -73,16 +73,22 @@ def load(name):
 
 load(args.model)
 app = FastAPI()
-# The running (or last) generation, read by /api/progress without the lock. shortcut: one global counter, which is
-# right while the lock runs one generation at a time; a client matches max_new_tokens to tell its own request.
+# Keep recent counters so a queued client cannot mistake another grid for its own.
 progress = {"tokens": 0, "max_new_tokens": 0}
+recent_progress = {}
 
 
 class Progress(BaseStreamer):
     """Counts new tokens into `progress`. generate() puts the prompt once, then one token per step."""
-    def __init__(self, max_new_tokens):
+    def __init__(self, max_new_tokens, request_id):
+        global progress
         self.prompt = True
-        progress.update(tokens=0, max_new_tokens=max_new_tokens)
+        progress = {"tokens": 0, "max_new_tokens": max_new_tokens}
+        if request_id:
+            recent_progress.pop(request_id, None)
+            recent_progress[request_id] = progress
+            if len(recent_progress) > 32:
+                del recent_progress[next(iter(recent_progress))]
 
     def put(self, value):
         if self.prompt:
@@ -138,7 +144,7 @@ def decode(processor, ids, grounding, media, intrinsics):
 @app.post("/api/generate")
 def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model: str = Form(args.model),
              points: str = Form(""), times: str = Form(""), hfov: float = Form(0), vfov: float = Form(0),
-             max_new_tokens: int = Form(512), chunk: int = Form(0)):
+             max_new_tokens: int = Form(512), chunk: int = Form(0), request_id: str = Form("", max_length=64)):
     """`image`: 1 to 7 images (repeat the field), or with `times` the frames of one video.
     `model`: a MODELS key. `points`: JSON list of {x_norm, y_norm, mm_ix?, time?}; rendered as a tag at
     `{points}` in the prompt (or appended). `mm_ix` is the image index, `time` the video time in seconds.
@@ -169,6 +175,9 @@ def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model
                 "x_norm": float(p["x_norm"]), "y_norm": float(p["y_norm"])} for p in json.loads(points or "[]")]
     except Exception as e:
         raise HTTPException(400, f"bad points: {e}")
+    if any(not (0 <= p["x_norm"] <= 1 and 0 <= p["y_norm"] <= 1 and np.isfinite(p["time"])
+                and 0 <= p["mm_ix"] < (1 if times else len(image))) for p in pts):
+        raise HTTPException(400, "points need normalized coordinates, a finite time and a valid image index")
     if chunk < 0:
         raise HTTPException(400, "chunk must be 0 (no split) or more")
     parts = [pts]
@@ -226,7 +235,7 @@ def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model
         inputs = processor.apply_chat_template(convs, tokenize=True, **{k: v * len(convs) for k, v in sent.items()}).to(device)
         with torch.inference_mode():
             out = net.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False,
-                               return_dict_in_generate=True, streamer=Progress(max_new_tokens))
+                               return_dict_in_generate=True, streamer=Progress(max_new_tokens, request_id))
         start = inputs["input_ids"].shape[1]  # left-padded, so every answer starts here
         docs = [decode(processor, out.sequences[b, start:], out.grounding[b], media, intrinsics) for b in range(len(convs))]
         doc = dict(docs[0], text="\n".join(d["text"] for d in docs), multi_modal=[e for d in docs for e in d["multi_modal"]])
@@ -242,9 +251,9 @@ def generate(image: list[UploadFile] = File(...), prompt: str = Form(...), model
 
 
 @app.get("/api/progress")
-def get_progress():
+def get_progress(request_id: str = ""):
     """New tokens of the running generation (or of the last one), and its max_new_tokens."""
-    return progress
+    return recent_progress.get(request_id, {"tokens": 0, "max_new_tokens": 0}) if request_id else progress
 
 
 @app.post("/api/dense_depth")
@@ -270,6 +279,43 @@ def dense_depth(image: UploadFile = File(...)):
         raise HTTPException(e.code, e.read().decode(errors="replace"))
     except OSError as e:  # the sidecar is optional: 200, so the browser logs no error and the app falls back to IDW
         return {"error": f"dense depth server not reachable at {args.moge_url} ({e.__class__.__name__})"}
+
+
+sfm_lock = threading.Lock()
+
+
+@app.post("/api/reconstruct")
+def reconstruct(image: list[UploadFile] = File(...)):
+    """Run CPU structure from motion in a separate uv environment, with server-generated filenames."""
+    if not 2 <= len(image) <= MAX_IMAGES:
+        raise HTTPException(400, "select 2–7 overlapping images")
+    if any((f.size or 0) > MAX_FILE_BYTES for f in image):
+        raise HTTPException(413, "image too large")
+    with sfm_lock, tempfile.TemporaryDirectory() as root:
+        folder = os.path.join(root, "images")
+        os.mkdir(folder)
+        total = 0
+        for i, f in enumerate(image):
+            try:
+                im = Image.open(f.file)
+                total += im.width * im.height
+                if im.width * im.height > MAX_IMAGE_PIXELS or total > MAX_REQUEST_PIXELS:
+                    raise HTTPException(413, "too many pixels")
+                im = rgb(im)
+                im.thumbnail((1600, 1600))
+                im.save(os.path.join(folder, f"{i}.png"))
+            except (OSError, ValueError, Image.DecompressionBombError):
+                raise HTTPException(400, "cannot decode image")
+        try:
+            result = subprocess.run(["uv", "run", "--script", os.path.join(os.path.dirname(__file__), "sfm.py"), root],
+                                    stdout=subprocess.PIPE, timeout=180, check=True)
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, "reconstruction timed out")
+        except (OSError, subprocess.CalledProcessError):
+            raise HTTPException(503, "reconstruction failed, check the server log and uv installation")
+        if not result.stdout.strip():
+            raise HTTPException(422, "could not register all views, try overlapping photos taken from different positions")
+        return Response(result.stdout, media_type="application/json")
 
 
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static"), html=True))

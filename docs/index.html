@@ -206,7 +206,7 @@ The app interpolates the depth samples with inverse distance weighting (weight 1
 The model returns points sorted by position, not in input order. The app uses the returned coordinates as they are.</p>
 <p>Once an FoV is known, the app keeps it for the whole image. The model gives different FoVs for different tasks.
 The app appends the known FoV to the 3D box prompt, for example <code>Find the 3D boxes for cup, vfov=26.48 and hfov=38.93.</code></p>
-<p>Depth progress: while the depth grid request runs, <code>showProgress</code> reads <code>GET /api/progress</code> each 0.5 s. The server counts generation steps; all chunks of a batch move together. One depth point takes 12 tokens (64 points gave 768 tokens with 8B and with 4B). Thus the fraction done is steps / (12 × points in the largest chunk). The app uses a count only if its <code>max_new_tokens</code> is the one of its own grid request (64 + 24 × points in the largest chunk). During the FoV request, the bar moves without a value.</p>
+<p>Depth progress: while the depth grid request runs, <code>showProgress</code> reads <code>GET /api/progress</code> each 0.5 s. The server counts generation steps; all chunks of a batch move together. One depth point takes 12 tokens (64 points gave 768 tokens with 8B and with 4B). Thus the fraction done is steps / (12 × points in the largest chunk). The app polls by request ID and uses a count only if its <code>max_new_tokens</code> is the one of its own grid request (64 + 24 × points in the largest chunk). During the FoV request, the bar moves without a value.</p>
 <p>Rendering is on demand. No frame loop runs. The <code>#preview</code> canvas is also the texture of the image plane and the depth surface. The app sends the texture to the GPU only while the 3D scene shows. While the 2D view shows, it copies the preview canvas into the 2D view.</p>
 <p>One rule, <code>in3d</code>, decides which view has a 3D scene: image 1 of an image upload. The distance labels and the 3D placement use this rule.</p>
 <p>Error messages for the user (for example a refused upload, or an HTTP 4xx answer) show in the status line in red. The app writes only unexpected errors to the browser console.</p>
@@ -472,6 +472,13 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <img src="images/multiview-image2.jpg" width="600" style="max-width:100%;height:auto" alt="2D view of image 2 of the motorcycle stereo pair. A cyan dot marks the headlight, the point that was clicked in image 1.">
 <figcaption>Figure 6. "Multi-view point" on the stereo pair <code>sk_motorcycle_left.png</code> and <code>sk_motorcycle_right.png</code> (8B on spark-c, 3.7 s). The click was on the headlight in image 1 at (0.725, 0.31). The model put the point in image 2 at (0.652, 0.3125): the same row, 54 px to the left.</figcaption>
 </figure>
+<p><strong>Reconstruct views</strong> builds a separate sparse 3D scene from 2–7 overlapping photos.
+CPU PyCOLMAP estimates the cameras and points. Gold marks the first camera. Select <strong>Estimate scale</strong>
+to ask Molmo3 for depths at matched features. The distance between cameras is an estimate.
+Try the bundled Notre-Dame pair or the optional <a href="../README.md#reconstruct-overlapping-photos">Château de Sceaux example</a>.</p>
+<figure><img src="images/notre-dame-metric.png" alt="Notre-Dame point cloud reconstructed from two photos">
+<figcaption>Notre-Dame de Paris. Images by fotokoci and Gary Todd, CC0 via Wikimedia Commons.
+The 8B estimate uses seven matching features. Absolute scale has no surveyed reference here.</figcaption></figure>
 
 <h3 id="use-video">6.6 Use a video</h3>
 <ol>
@@ -552,7 +559,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <p>There is no build, lint or unit-test step. Each test needs the real model and a running server.</p>
 <ol>
   <li>Start the server in a separate terminal: <code>./server.py</code>.</li>
-  <li>Run the API smoke test: <code>./smoke.sh</code>. It runs 12 cases on <code>test-images/sk_coffee.png</code> (one is a 12×12 grid in 4 batched chunks), 7 bad requests, a multi-view case and a video case. It saves <code>results/*.json</code>.</li>
+  <li>Run the API smoke test: <code>./smoke.sh</code>. It runs 12 cases on <code>test-images/sk_coffee.png</code> (one is a 12×12 grid in 4 batched chunks), 9 bad requests, a multi-view case and a video case. It saves <code>results/*.json</code>.</li>
   <li>Make sure the last line is <code>depth grid points: 64 | dopoints ok | multi-view x 0.652 | video points: 2</code>.</li>
   <li>Run the browser test: <code>tests/e2e.py</code>. It drives the app in headless Chrome and saves <code>results/shots/*.png</code>.</li>
   <li>Make sure the last line starts with <code>OK, screenshots in</code>.</li>
@@ -775,12 +782,12 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <h2 id="limitations">9. Limitations</h2>
 <ul>
   <li>Multi-turn chat is not built. Each request is one question.</li>
-  <li>Only image 1 has a 3D scene. Results on images 2 to 7 and on video frames are 2D overlays only. A known FoV applies to image 1 only.</li>
+  <li>The original depth mesh belongs to image 1. Reconstruct views builds a separate point cloud. Results on images 2 to 7 and on video frames are 2D overlays only. A known FoV applies to image 1 only.</li>
   <li>For a video, the model gives no masks. A request cannot have a video and images together.</li>
   <li>The app sends at most 7 images, covering one reference and six target views.</li>
   <li>The browser must be able to play the video file. The server does not decode video files.</li>
   <li>Video was tested with 2 and 8 frames only. Longer videos (up to the 128-frame limit) were not tested.</li>
-  <li>The 4B model, multi-view and video were tested on spark-c (CUDA) only, not on MPS.</li>
+  <li>The 4B model was tested on spark-c (CUDA) only. The 8B browser test also covered multi-view and video on MPS on 2026-12-13.</li>
   <li>A distance label is a depth along the camera axis. A label with <code>~</code> is an interpolation between depth samples, not a model answer for that point.</li>
   <li>Trajectory predictions can miss the destination. The app checks clicked endpoints and reports unusable answers.</li>
   <li>The app shows the DoPoints motion codes raw. The technical report (page 51) gives their meaning: a flag, then a unit motion (dx, dy, dz). The app numbers each anchor and draws valid motion vectors in the 3D scene.</li>
@@ -799,7 +806,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
   <tr><td><code>server.py</code></td><td>uv script. Loads the model, serves <code>static/</code> and <code>POST /api/generate</code>.</td></tr>
   <tr><td><code>static/index.html</code></td><td>App layout, styles, Three.js import map.</td></tr>
   <tr><td><code>static/app.js</code></td><td>App logic: task presets, upload and video sampling, server calls, depth, scene, views.</td></tr>
-  <tr><td><code>smoke.sh</code></td><td>API smoke test: 12 single-image cases (one in batched chunks), 7 bad requests, a multi-view case and a video case.</td></tr>
+  <tr><td><code>smoke.sh</code></td><td>API smoke test: 12 single-image cases (one in batched chunks), 9 bad requests, a multi-view case and a video case.</td></tr>
   <tr><td><code>tests/e2e.py</code></td><td>Browser test (Playwright, Chrome).</td></tr>
   <tr><td><code>results/*.json</code></td><td>8B answers saved by <code>smoke.sh</code> (last run: spark-c).</td></tr>
   <tr><td><code>results/4B/</code></td><td>4B answers (<code>MODEL=4B ./smoke.sh</code>) and 4B screenshots (<code>tests/e2e.py --model 4B</code>).</td></tr>

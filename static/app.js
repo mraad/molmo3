@@ -78,12 +78,34 @@ async function sampleVideo(file) {
   } finally { URL.revokeObjectURL(v.src); }
 }
 
-$('file').onchange = () => $('file').files.length && busy('Loading', async () => {
-  const fs = [...$('file').files], video = fs[0].type.startsWith('video/');
+$('file').onchange = () => $('file').files.length && busy('Loading', () => loadFiles([...$('file').files]));
+$('paris').onclick = () => example(['notre-dame-1.jpg', 'notre-dame-2.jpg'], 'fotokoci and Gary Todd');
+$('florence').onclick = () => example(['duomo.jpg'], 'Jebulon');
+
+function example(names, authors) {
+  return busy('Loading example', async () => {
+    const files = await Promise.all(names.map(async name => {
+      const res = await fetch('examples/' + name);
+      if (!res.ok) throw fail('Could not load ' + name);
+      return new File([await res.blob()], name, { type: 'image/jpeg' });
+    }));
+    await loadFiles(files, authors);
+    $('file').value = '';
+  });
+}
+
+async function loadFiles(fs, authors) {
+  const video = fs[0].type.startsWith('video/');
   if (!video && fs.length > MAX_IMAGES) throw fail(`Choose at most ${MAX_IMAGES} images.`);
   const { files, imgs, times = null } = video ? await sampleVideo(fs[0]) : { files: fs, imgs: await Promise.all(fs.map((f) => createImageBitmap(f))) };
   const W = imgs[0].width, H = imgs[0].height;
-  Object.assign(state, { files, imgs, times, depth: [], depthGrid: null, dense: null, clicks: [], doc: null, masks: [], fovKnown: false, hfov: 60 });
+  $('credit').hidden = !authors;
+  $('credit').textContent = authors ? `CC0 · ${authors} · Wikimedia Commons` : '';
+  leaveCloud(); clearGroup(cloud);
+  $('reconstruct').hidden = !!times || files.length < 2;
+  $('reconstruct').textContent = 'Reconstruct views';
+  $('cloudInfo').textContent = '';
+  Object.assign(state, { sfm: null, files, imgs, times, depth: [], depthGrid: null, dense: null, denseCache: null, clicks: [], doc: null, masks: [], fovKnown: false, hfov: 60 });
   state.vfov = 2 * Math.atan(Math.tan(state.hfov / 2 * DEG) * H / W) / DEG;
   $('viewSel').replaceChildren(...imgs.map((_, i) => new Option(times ? `Frame ${i + 1} of ${imgs.length} (${times[i].toFixed(1)} s)` : `Image ${i + 1} of ${imgs.length}`, i)));
   $('viewSel').hidden = imgs.length < 2;
@@ -92,7 +114,7 @@ $('file').onchange = () => $('file').files.length && busy('Loading', async () =>
   if (times) showFlat(true);  // a video has no 3D scene
   status(`${times ? `${imgs.length} video frames` : imgs.length > 1 ? `${imgs.length} images` : `${W}×${H}`} loaded. ` +
     (times ? 'Pick a frame to see its results.' : 'Run "Detect depth" to build the 3D surface.'));
-});
+}
 $('viewSel').onchange = () => setView(+$('viewSel').value);
 // Show image (or frame) i in the preview. Only image 1 has a 3D scene, so any other one opens the 2D view.
 function setView(i) {
@@ -121,13 +143,14 @@ $('depth').onclick = () => detectDepth();
 
 // ---------- server ----------
 // `firstOnly`: send image 1 alone (the first frame of a video, as an image). The 3D scene and the depth belong to it.
-async function callModel(prompt, { points, maxTokens = 512, firstOnly, model = $('model').value, chunk } = {}) {
+async function callModel(prompt, { points, maxTokens = 512, firstOnly, model = $('model').value, chunk, requestId } = {}) {
   if (!state.files.length) throw fail('Upload an image first.');
   const fd = new FormData();
   for (const f of firstOnly ? state.files.slice(0, 1) : state.files) fd.append('image', f);
   if (state.times && !firstOnly) fd.append('times', JSON.stringify(state.times));
   fd.append('model', model); fd.append('prompt', prompt); fd.append('max_new_tokens', maxTokens);
   if (points?.length) fd.append('points', JSON.stringify(points));
+  if (requestId) fd.append('request_id', requestId);
   if (chunk) fd.append('chunk', chunk);
   if (state.fovKnown) { fd.append('hfov', state.hfov); fd.append('vfov', state.vfov); }
   const res = await fetch('/api/generate', { method: 'POST', body: fd });
@@ -137,7 +160,8 @@ async function callModel(prompt, { points, maxTokens = 512, firstOnly, model = $
   return doc;
 }
 
-async function busy(label, fn) {
+async function busy(label, fn, keepCloud = false) {
+  if (!keepCloud) leaveCloud();
   const btns = [...document.querySelectorAll('#side button, #file')];
   btns.forEach((b) => (b.disabled = true)); status(label + '…');
   try { await fn(); } catch (e) { status(e.message, true); if (!e.user) console.error(e); }
@@ -147,7 +171,7 @@ async function busy(label, fn) {
 // The processor turns the model's <camera hfov vfov> tag into a camera_intrinsics element.
 function parseFov(doc) {
   const c = (doc.multi_modal || []).find((e) => e.type === 'camera_intrinsics')?.coordinates?.[0];
-  return c ? [c.hfov, c.vfov] : null;
+  return c && [c.hfov, c.vfov].every(x => Number.isFinite(x) && x > 0 && x < 180) ? [c.hfov, c.vfov] : null;
 }
 function setFov(f) {
   if (state.fovKnown || !f) return false;
@@ -209,21 +233,42 @@ async function fetchDense() {
     const res = await fetch('/api/dense_depth', { method: 'POST', body: fd });
     if (!res.ok) return { error: `${res.status}: ${(await res.text()).slice(0, 200)}` };
     const j = await res.json();
+    if (j.relative) return { error: "relative depth needs affine calibration" };
     if (j.error) return { error: j.error };  // moge_server.py not running
     const bin = atob(j.depth), half = new Uint16Array(bin.length >> 1);
     for (let i = 0; i < half.length; i++) half[i] = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);  // little-endian float16
     const map = Float32Array.from(half, (x) => { const e = (x >> 10) & 31, m = x & 1023;  // depth is >= 0: no sign
       return e === 31 ? 0 : e ? 2 ** (e - 15) * (1 + m / 1024) : 2 ** -14 * (m / 1024); });
-    return { w: j.w, h: j.h, map };
+    if (!(j.w >= 2 && j.h >= 2 && map.length === j.w * j.h && map.some(d => d > 0))) return { error: "invalid dense map" };
+    return { w: j.w, h: j.h, map, hfov: j.hfov };
   } catch (e) { return { error: e.message }; }
+}
+
+function median(values) {
+  values.sort((a, b) => a - b);
+  const k = values.length >> 1;
+  return values.length % 2 ? values[k] : (values[k - 1] + values[k]) / 2;
 }
 
 function detectDepth() {
   const n = intInput('grid');
   const model = $('model').value;  // both requests go to one model, even if the list changes meanwhile
   const bar = $('depthBar');
+  let active = true;
   return busy(`Detecting depth (${state.fovKnown ? '' : 'FoV, then '}${n}×${n} points)`, async () => {
     bar.removeAttribute('value'); bar.hidden = false;  // no value: the bar moves without a fraction until the grid starts
+    if (!state.files.length) throw fail('Upload an image first.');
+    const denseReq = (state.denseCache ? Promise.resolve(state.denseCache) : fetchDense()).then(dd => {
+      if (!active || !dd.map) return dd;
+      state.denseCache = dd;
+      if (!state.depth.length) {
+        state.dense = { ...dd, s: 1, preview: true };
+        state.depthGrid = { n: 1, cells: [1] };
+        rebuildScene(); setPOV();
+        $('previewNote').hidden = false;
+      }
+      return dd;
+    });
     // FoV is per image (reset on upload), so ask for it only once.
     let fovDoc = { seconds: 0, text: 'known' };
     if (!state.fovKnown) {
@@ -234,24 +279,25 @@ function detectDepth() {
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) grid.push({ x_norm: (i + 0.5) / n, y_norm: (j + 0.5) / n });
     const per = Math.ceil(grid.length / Math.ceil(grid.length / DEPTH_CHUNK));  // points in the largest chunk (the server splits equally)
     const maxTokens = 64 + per * 24;
-    const poll = setInterval(() => showProgress(bar, maxTokens, per, n * n), 500);
-    const denseReq = fetchDense();  // runs while Molmo3 generates
-    const doc = await callModel(PRESETS.depthPts[1], { points: grid, maxTokens, firstOnly: true, model, chunk: DEPTH_CHUNK })
-      .finally(() => clearInterval(poll));
+    const requestId = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    bar.dataset.request = requestId;
+    const poll = setInterval(() => showProgress(bar, maxTokens, per, n * n, requestId), 500);
+    const doc = await callModel(PRESETS.depthPts[1], { points: grid, maxTokens, firstOnly: true, model, requestId, chunk: DEPTH_CHUNK })
+      .finally(() => { clearInterval(poll); delete bar.dataset.request; });
     const dd = await denseReq;
     // Points come back sorted by position, not input order, so use the returned coordinates as-is.
     const samples = (doc.multi_modal || []).filter(e => e.type === 'points_3d').flatMap(e => e.coordinates);
-    if (!samples.length) throw fail('No depth samples returned. See Raw JSON. The previous depth is kept.');
     const cells = new Uint8Array(n * n);
     const depth = [];
     for (const c of samples) {
-      if (!(c.depth > 0 && Number.isFinite(c.x_norm) && Number.isFinite(c.y_norm))) continue;
+      if (!(Number.isFinite(c.depth) && c.depth > 0 && [c.x_norm, c.y_norm].every(t => Number.isFinite(t) && t >= 0 && t <= 1))) continue;
       cells[depthCell(c.x_norm, c.y_norm, n)] = 1;
       depth.push({ u: c.x_norm, v: c.y_norm, d: c.depth });
     }
+    if (!depth.length) throw fail("No valid depth samples. The previous depth is kept.");
     // One scale for the dense map: median of Molmo3 depth / dense depth at the samples (DIODE: docs/LITERATURE.md).
-    const ratios = dd.map ? depth.map((s) => s.d / denseRaw(dd, s.u, s.v)).filter((r) => Number.isFinite(r) && r > 0).sort((a, b) => a - b) : [];
-    const dense = ratios.length ? { ...dd, s: ratios[ratios.length >> 1] } : null;
+    const ratios = dd.map ? depth.map((s) => s.d / denseRaw(dd, s.u, s.v)).filter((r) => Number.isFinite(r) && r > 0) : [];
+    const dense = ratios.length ? { ...dd, s: median(ratios) } : null;
     Object.assign(state, { depth, depthGrid: { n, cells }, dense });
     rebuildScene(); setPOV();
     const ds = state.depth.map((s) => s.d);
@@ -259,23 +305,30 @@ function detectDepth() {
       `${state.depth.length}/${n * n} depth samples, ${ds.length ? Math.min(...ds).toFixed(2) + "–" + Math.max(...ds).toFixed(2) + " m" : "no valid depth"}\n` +
       (dense ? `Surface: MoGe-3 L dense depth × ${dense.s.toFixed(2)} (scaled to the samples)` : `Surface: IDW between the samples (dense depth: ${dd.error || 'no overlap with the samples'})`);
     status(`Depth done in ${(fovDoc.seconds + doc.seconds).toFixed(1)}s (${doc.model}).`);
-  }).finally(() => { bar.hidden = true; });
+  }).finally(() => {
+    active = false; bar.hidden = true;
+    $('previewNote').hidden = true;
+    if (state.dense?.preview) {
+      state.dense = state.depthGrid = null;
+      rebuildScene();
+    }
+  });
 }
 
 // Depth grid progress from the server's step count: each depth point takes 12 tokens (64 points: 768 tokens, 8B and 4B).
 // The chunks run as one batch, so the steps of one chunk (`per` points) give the fraction of the whole grid.
-async function showProgress(bar, maxTokens, per, points) {
-  const p = await fetch('/api/progress').then((r) => r.json()).catch(() => null);
-  if (p?.max_new_tokens !== maxTokens) return;  // another request, or the grid has not started yet
+async function showProgress(bar, maxTokens, per, points, requestId) {
+  const p = await fetch('/api/progress?request_id=' + requestId).then((r) => r.json()).catch(() => null);
+  if (bar.dataset.request !== requestId || p?.max_new_tokens !== maxTokens) return;  // another request, or the grid has not started yet
   const f = Math.min(1, p.tokens / 12 / per), done = Math.floor(f * points);
   bar.value = f;
   if (!bar.hidden) status(`Detecting depth: ${done} of ${points} points…`);
 }
 
 // ---------- geometry helpers ----------
-function unproject(u, v, d) {
+function unproject(u, v, d, out = new THREE.Vector3()) {
   const tx = Math.tan(state.hfov / 2 * DEG), ty = Math.tan(state.vfov / 2 * DEG);
-  return new THREE.Vector3((u - 0.5) * 2 * tx * d, -(v - 0.5) * 2 * ty * d, -d);
+  return out.set((u - 0.5) * 2 * tx * d, -(v - 0.5) * 2 * ty * d, -d);
 }
 // Inverse of unproject: scene point (in front of the camera) to normalized image [u, v].
 function project(p) {
@@ -321,6 +374,7 @@ function denseAt(u, v) {
 function interpolateDepth(u, v) {
   const dd = state.dense && denseAt(u, v);
   if (dd > 0) return dd;  // deeper inside the mask only hidden geometry remains, so IDW there shows nowhere
+  if (!state.depth.length) return 0;
   let wsum = 0, dsum = 0;
   for (const s of state.depth) {
     const q = (s.u - u) ** 2 + (s.v - v) ** 2;
@@ -391,7 +445,7 @@ const SPLAT_MAX_STRETCH = 5;
 let splatsOn = false, splatMesh = null;
 scene.add(new SparkRenderer({ renderer, onDirty: () => requestRender() }));  // Spark sorts in a worker and asks for the next frame
 
-function clearGroup(g) { for (const c of [...g.children]) { g.remove(c); c.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); } }
+function clearGroup(g) { for (const c of [...g.children]) { g.remove(c); c.traverse((o) => { if (o.isInstancedMesh) o.dispose(); o.geometry?.dispose(); o.material?.dispose(); }); } }
 const line = (pts, color, opacity = 1) => new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
 
 function rebuildScene() {
@@ -414,9 +468,9 @@ function rebuildScene() {
   cameraRig.add(new THREE.AxesHelper(planeD * 0.4));
 
   // Depth surface: each vertex of a grid unprojected at its interpolated metric depth.
-  if (state.depth.length) {
+  if (state.depth.length || state.dense?.preview) {
     const { n } = state.depthGrid;
-    const cols = n * Math.ceil(96 / n), rows = n * Math.max(1, Math.round(96 * canvas.height / canvas.width / n));
+    const cols = n * Math.ceil(96 / n), rows = n * Math.max(1, Math.round(96 * state.imgs[0].height / state.imgs[0].width / n));
     const geo = new THREE.PlaneGeometry(1, 1, cols, rows);
     const indices = geo.index.array, visible = [];
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
@@ -431,9 +485,15 @@ function rebuildScene() {
       const p = unproject(u, v, interpolateDepth(u, v)); pos.setXYZ(i, p.x, p.y, p.z);
     }
     surface.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, wireframe: wire })));
-    for (const s of state.depth) {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.006 * s.d), new THREE.MeshBasicMaterial({ color: 0x88ff88 }));
-      m.position.copy(unproject(s.u, s.v, s.d)); surface.add(m);
+    if (state.depth.length) {
+      const markers = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8),
+        new THREE.MeshBasicMaterial({ color: 0x88ff88 }), state.depth.length);
+      const matrix = new THREE.Matrix4();
+      state.depth.forEach(({ u, v, d }, i) => {
+        const r = .006 * d;
+        markers.setMatrixAt(i, matrix.makeScale(r, r, r).setPosition(unproject(u, v, d)));
+      });
+      surface.add(markers);
     }
   }
   if (splatsOn && state.depth.length && !state.times) buildSplats();
@@ -450,7 +510,8 @@ function buildSplats() {
   // Depth at every sample; splats only where the surface has depth (hasDepthCell).
   const depth = new Float32Array(w * h);
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) depth[j * w + i] = interpolateDepth((i + 0.5) / w, (j + 0.5) / h);
-  const at = (i, j) => { i = Math.max(0, Math.min(w - 1, i)); j = Math.max(0, Math.min(h - 1, j)); return unproject((i + 0.5) / w, (j + 0.5) / h, depth[j * w + i]); };
+  const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
+  const at = (i, j, out = tmp) => { i = Math.max(0, Math.min(w - 1, i)); j = Math.max(0, Math.min(h - 1, j)); return unproject((i + 0.5) / w, (j + 0.5) / h, depth[j * w + i], out); };
   const keep = [];
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) if (hasDepthCell((i + 0.5) / w, (j + 0.5) / h)) keep.push(j * w + i);
   const tx = new THREE.Vector3(), ty = new THREE.Vector3(), n = new THREE.Vector3(), e2 = new THREE.Vector3();
@@ -462,8 +523,8 @@ function buildSplats() {
       for (const k of keep) {
         const i = k % w, j = (k - i) / w;
         // Central differences span two samples, so half of them is one sample spacing on the surface.
-        tx.subVectors(at(i + 1, j), at(i - 1, j)).multiplyScalar(i > 0 && i < w - 1 ? 0.5 : 1);
-        ty.subVectors(at(i, j + 1), at(i, j - 1)).multiplyScalar(j > 0 && j < h - 1 ? 0.5 : 1);
+        tx.subVectors(at(i + 1, j), at(i - 1, j, tmp2)).multiplyScalar(i > 0 && i < w - 1 ? 0.5 : 1);
+        ty.subVectors(at(i, j + 1), at(i, j - 1, tmp2)).multiplyScalar(j > 0 && j < h - 1 ? 0.5 : 1);
         const sx = tx.length() * SPLAT_SIGMA, sy = ty.length() * SPLAT_SIGMA;
         n.crossVectors(tx, ty).normalize();
         const c = at(i, j);
@@ -633,6 +694,94 @@ function placeResults() {
   redraw();
 }
 
+// COLMAP points and camera rays are in the first camera's x-right, y-down, z-forward frame.
+const cloud = new THREE.Scene();
+cloud.background = scene.background;
+function leaveCloud() {
+  if (!state.showCloud) return;
+  state.showCloud = false;
+  $('scaleCloud').hidden = true;
+  $('reconstruct').textContent = 'Show reconstruction';
+  status('Image 1 scene');
+  for (const id of ['meshBtn', 'wireBtn', 'splatBtn', 'legend']) $(id).hidden = false;
+  view.far = 200;
+  setPOV();
+}
+
+$('reconstruct').onclick = () => {
+  if (state.showCloud) return leaveCloud();
+  busy('Matching views and triangulating points', async () => {
+    if (!state.sfm) {
+      const data = new FormData();
+      for (const file of state.files) data.append('image', file);
+      const res = await fetch('/api/reconstruct', { method: 'POST', body: data });
+      if (!res.ok) throw fail((await res.json()).detail);
+      state.sfm = await res.json();
+    }
+    showCloud();
+  });
+};
+
+$('scaleCloud').onclick = () => busy('Estimating scale at matched features', async () => {
+  const { anchors } = state.sfm;
+  // Sample the central façade at actual triangulated features, avoiding the sky and margins.
+  const chosen = new Set();
+  for (const x of [.3, .5, .7]) for (const y of [.4, .55, .7]) {
+    const dist = a => (x - a[0]) ** 2 + (y - a[1]) ** 2;
+    const best = anchors.reduce((a, b) => dist(a) < dist(b) ? a : b);
+    if (dist(best) < .1 ** 2) chosen.add(best);
+  }
+  if (chosen.size < 6) throw fail('Too few central features to estimate scale.');
+  const points = [...chosen].map(([x_norm, y_norm]) => ({ x_norm, y_norm }));
+  const doc = await callModel(PRESETS.depthPts[1], { points, firstOnly: true, maxTokens: 280 });
+  const ratios = [];
+  for (const el of doc.multi_modal || []) if (el.type === 'points_3d') {
+    for (const c of el.coordinates) {
+      if (!(Number.isFinite(c.depth) && c.depth > 0)) continue;
+      const a = [...chosen].find(([x, y]) => Math.hypot(x - c.x_norm, y - c.y_norm) < .01);
+      if (a) { ratios.push(c.depth / a[2]); chosen.delete(a); }
+    }
+  }
+  if (ratios.length < 6) throw fail('Too few valid depth matches. Scale unchanged.');
+  Object.assign(state.sfm, { scale: median(ratios), matched: ratios.length, model: doc.model });
+  if (state.showCloud) showCloud();
+}, true);
+
+function showCloud() {
+  const { points, colors, cameras, anchors, error, scale, matched, model } = state.sfm;
+  const depth = median(anchors.map(a => a[2]));
+  const factor = scale ?? 3 / depth;
+  const size = depth * factor;
+  clearGroup(cloud);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3));
+  const rgb = colors.flatMap(([r, g, b]) => new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace).toArray());
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(rgb, 3));
+  cloud.add(new THREE.Points(geo, new THREE.PointsMaterial({ vertexColors: true, size: 3, sizeAttenuation: false })));
+  for (const [i, camera] of cameras.entries()) {
+    const center = new THREE.Vector3(...camera.center);
+    const corners = camera.rays.map(ray => new THREE.Vector3(...ray).multiplyScalar(depth * .065).add(center));
+    const color = i ? 0x64d9ff : 0xffca57;
+    cloud.add(line([...corners, corners[0]], color));
+    for (const c of corners) cloud.add(line([center, c], color));
+  }
+  cloud.scale.set(factor, -factor, -factor);
+  showFlat(false);
+  state.showCloud = true;
+  $('scaleCloud').hidden = false;
+  $('reconstruct').textContent = 'Back to image 1 scene';
+  for (const id of ['meshBtn', 'wireBtn', 'splatBtn', 'legend']) $(id).hidden = true;
+  const baseline = new THREE.Vector3(...cameras.at(-1).center).length();
+  const label = scale ? `Estimated first-to-last baseline ${(baseline * scale).toFixed(2)} m from ${matched} matches (${model})`
+    : 'Relative scale · choose Estimate scale to query Molmo3';
+  $('cloudInfo').textContent = `${cameras.length} cameras · ${points.length} points · ${error.toFixed(2)} px mean reprojection error. ${label}.`;
+  status('Reconstruction ready. Gold is camera 1. Drag to orbit.');
+  view.far = Math.max(200, size * 10);
+  view.fov = 48; view.updateProjectionMatrix();
+  view.position.set(size * .64, size * .38, size * .48);
+  controls.target.set(0, 0, -size * .65); controls.update(); requestRender();
+}
+
 // ---------- views ----------
 function setPOV() {
   // Stand at the model camera with its vertical FoV; orbit pivots around the scene's middle depth.
@@ -647,6 +796,7 @@ function setOverview() {
 // Main view: the 3D scene, or the image with the 2D overlays (the same canvas as #preview, drawn large).
 const flat = $('flat');
 function showFlat(on) {
+  leaveCloud();
   flat.hidden = !on; $('flatBtn').textContent = on ? '3D scene' : '2D image';
   if (on || !state.view) redraw(); else setView(0);  // the 3D scene is textured with image 1; redraw uploads it
 }
@@ -667,7 +817,7 @@ let renderPending = false;
 function requestRender() {
   if (renderPending) return;
   renderPending = true;
-  requestAnimationFrame(() => { renderPending = false; renderer.render(scene, view); });
+  requestAnimationFrame(() => { renderPending = false; renderer.render(state.showCloud ? cloud : scene, view); });
 }
 controls.addEventListener('change', requestRender);
 new ResizeObserver(() => {

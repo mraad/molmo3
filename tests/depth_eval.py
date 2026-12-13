@@ -17,8 +17,8 @@ cells with a Molmo3 depth). Rows, for each dense map NAME:
 - NAME:             the map alone (metric maps only; a "relative": true map has no units)
 - NAME_s:           map × s, s = median(Molmo3 depth / map) at the Molmo3 points (one scale, no ground truth; the app today)
 - NAME_ab:          a·map + b, robust (L1) fit to the Molmo3 points (no ground truth; needed for relative maps)
-- NAME_oracle_s:    map × median(gt) / median(map): the best any single scale can do (uses ground truth)
-- NAME_oracle_ab:   least-squares a·map + b to the ground truth: the best any affine fit can do (uses ground truth)
+- NAME_oracle_s:    map × median(gt) / median(map): scale-aligned reference (uses ground truth)
+- NAME_oracle_ab:   least-squares a·map + b to the ground truth: squared-error reference (uses ground truth)
 `--data` holds DIODE val frames as */*/*/*_depth.npy with the .png and _depth_mask.npy beside them (any subset).
 Rows are saved after each frame; a rerun skips frames already in rows.json.
 """
@@ -26,16 +26,21 @@ import argparse, base64, glob, json, math, os, statistics, time
 
 import numpy as np
 import requests
+from eval_io import run_id, save
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--data", default="/opt/dlami/nvme/diode")
 ap.add_argument("--url", default="http://127.0.0.1:8000")
 ap.add_argument("--grid", type=int, default=6)
-ap.add_argument("--model", default="8B")
+ap.add_argument("--model", choices=("4B", "8B"), default="8B")
 ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "results", "depth-eval"))
 ap.add_argument("--dense", default="", help="name=url,... dense sidecars to query directly (default: moge via server.py)")
+ap.add_argument("--chunk", type=int, default=36)
+ap.add_argument("--replay", action="store_true", help="rescore cached predictions without contacting servers")
 a = ap.parse_args()
-DEPTH_CHUNK = 36
+if not 2 <= a.grid <= 32 or not 1 <= a.chunk <= 36 or a.grid ** 2 > a.chunk * 32:
+    ap.error("need grid 2..32 and chunks of 1..36 points, at most 32 chunks")
+DEPTH_CHUNK = a.chunk
 DENSE = dict(kv.split("=", 1) for kv in a.dense.split(",")) if a.dense else {"moge": None}
 
 
@@ -101,11 +106,8 @@ def generate(png, prompt, **form):
     return r.json()
 
 
-def frame(path):
-    gt = np.load(path).squeeze().astype(np.float32)
-    gmask = (np.load(path.replace("_depth.npy", "_depth_mask.npy")) > 0) & (gt > 0)
+def predict(path):
     png = open(path.replace("_depth.npy", ".png"), "rb").read()
-    H, W = gt.shape
     t0 = time.time()
     fov = next((e["coordinates"][0] for e in generate(png, "Give the horizontal and vertical field of view of this image, in degrees.",
                 max_new_tokens=64).get("multi_modal", []) if e["type"] == "camera_intrinsics"), None)
@@ -115,20 +117,40 @@ def frame(path):
     doc = generate(png, "What is the depth of {points}?", points=json.dumps(grid), max_new_tokens=64 + per * 24,
                    chunk=DEPTH_CHUNK, **({"hfov": fov["hfov"], "vfov": fov["vfov"]} if fov else {}))
     pts = [c for e in doc.get("multi_modal", []) if e["type"] == "points_3d" for c in e["coordinates"]
-           if c.get("depth", 0) > 0 and math.isfinite(c["x_norm"]) and math.isfinite(c["y_norm"])]
+           if 0 < c.get("depth", 0) < math.inf and 0 <= c["x_norm"] <= 1 and 0 <= c["y_norm"] <= 1]
     t1 = time.time()
     row = {"frame": os.path.basename(path), "scene": "indoor" if "/indoors/" in path else "outdoor", "molmo_points": len(pts),
            "grid": n * n, "molmo_hfov": fov and fov["hfov"], "gt_hfov": 60.0, "molmo_s": round(t1 - t0, 2)}
-    maps = {}  # name -> (map, relative)
+    raw = {}
     for name, url in DENSE.items():
         t = time.time()
         dd = (requests.post(f"{url}/depth", data=png, headers={"Content-Type": "application/octet-stream"}, timeout=300)
               if url else requests.post(f"{a.url}/api/dense_depth", files={"image": ("f.png", png, "image/png")}, timeout=300))
         dd.raise_for_status()
         dd = dd.json()
+        if "error" in dd:
+            raise RuntimeError(dd["error"])
+        raw[name] = dd
+        row[f"{name}_hfov"], row[f"{name}_seconds"] = dd.get("hfov"), round(time.time() - t, 3)
+    return row, pts, raw
+
+
+def frame(path):
+    cache = os.path.join(cache_dir, os.path.basename(path) + ".json")
+    if a.replay:
+        with open(cache) as f:
+            row, pts, raw = json.load(f)
+    else:
+        row, pts, raw = predict(path)
+        save(cache, (row, pts, raw))
+    maps = {}
+    for name, dd in raw.items():
         maps[name] = (np.frombuffer(base64.b64decode(dd["depth"]), np.float16).reshape(dd["h"], dd["w"]).astype(np.float32),
                       bool(dd.get("relative")))
-        row[f"{name}_hfov"], row[f"{name}_seconds"] = dd.get("hfov"), round(time.time() - t, 3)
+    gt = np.load(path).squeeze().astype(np.float32)
+    gmask = (np.load(path.replace("_depth.npy", "_depth_mask.npy")) > 0) & (gt > 0)
+    H, W = gt.shape
+    n = a.grid
     if not pts:
         return row
     su, sv, sd = (np.array([c[k] for c in pts], dtype=np.float64) for k in ("x_norm", "y_norm", "depth"))
@@ -166,6 +188,17 @@ def frame(path):
         m, (s, ab) = dvals[common], fits[name]
         if not maps[name][1]:
             pred[name] = m
+            pred[f"{name}_guard"] = m * s if .5 <= s <= 2 else m
+            # Large or inconsistent log-ratios reduce the correction toward the metric prior.
+            mo, ok = bilinear(maps[name][0], su, sv)
+            logs = np.log(sd[ok] / mo[ok])
+            center = np.median(logs)
+            mad = np.median(np.abs(logs - center))
+            keep = np.abs(logs - center) <= max(.05, 3 * 1.4826 * mad)
+            correction = np.median(logs[keep])
+            confidence = min(1, keep.sum() / 6) / (1 + (mad / .2)**2 + (correction / math.log(2))**4)
+            pred[f"{name}_robust"] = m * np.exp(correction)
+            pred[f"{name}_weighted"] = m * np.exp(confidence * correction)
         pred[f"{name}_s"] = m * s
         pred[f"{name}_ab"] = m * ab[0] + ab[1] if ab else m * s  # no increasing fit: fall back to the scale
         pred[f"{name}_oracle_s"] = m * np.median(g) / np.median(m)
@@ -200,13 +233,24 @@ def summary(rows):
         for name in DENSE:
             v = [r[f"{name}_seconds"] for r in grp if f"{name}_seconds" in r]
             s[f"{name}_seconds_mean"] = round(statistics.mean(v), 3) if v else None
+        groups = sorted({r["frame"].split("_")[0] for r in grp})
+        s["scene_balanced"] = {k: {m: round(statistics.mean(
+            statistics.mean(r[k][m] for r in grp if r["frame"].split("_")[0] == group)
+            for group in groups), 4) for m in ("delta1", "abs_rel")} for k in methods(grp)}
+        for key in ("molmo_hfov", *(name + "_hfov" for name in DENSE)):
+            errors = [abs(r[key] - r["gt_hfov"]) for r in grp if r.get(key)]
+            if errors:
+                s[key + "_median_error"] = round(statistics.median(errors), 3)
         out[scene] = s
     return out
 
 
 os.makedirs(a.out, exist_ok=True)
-rows_path = os.path.join(a.out, f"rows-grid{a.grid}.json")
-rows = json.load(open(rows_path)) if os.path.exists(rows_path) else []
+tag = run_id(a)
+rows_path = os.path.join(a.out, f"rows-{tag}.json")
+cache_dir = os.path.join(a.out, "predictions", tag)
+os.makedirs(cache_dir, exist_ok=True)
+rows = json.load(open(rows_path)) if not a.replay and os.path.exists(rows_path) else []
 done = {r["frame"] for r in rows}
 paths = sorted(glob.glob(os.path.join(a.data, "*/*/*/*/*_depth.npy")) or glob.glob(os.path.join(a.data, "*/*/*/*_depth.npy")))
 assert paths, f"no DIODE frames under {a.data}"
@@ -215,9 +259,12 @@ for i, p in enumerate(paths):
         continue
     r = frame(p)
     rows.append(r)
-    json.dump(rows, open(rows_path, "w"), indent=1)
+    if not a.replay:
+        save(rows_path, rows)
     sc = " ".join(f"{k} {r[k]['delta1']:.2f}" for k in methods([r]))
     print(f"{i + 1:3d}/{len(paths)} {r['scene']:7s} pts {r['molmo_points']:2d}/{r['grid']} {r['molmo_s']:5.1f}s  δ1: {sc}", flush=True)
 s = summary(rows)
-json.dump(s, open(os.path.join(a.out, f"summary-grid{a.grid}.json"), "w"), indent=1)
+if a.replay:
+    save(rows_path, rows)
+save(os.path.join(a.out, f"summary-{tag}.json"), s)
 print(json.dumps(s, indent=1))

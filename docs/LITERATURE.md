@@ -320,3 +320,41 @@ changes nothing: there the sidecar matches PointDiT's demo exactly both without 
   little outdoors; neither changes the indoor tie or the ceiling set by the Molmo3 points.
 - One frame can score very differently on two machines (up to 0.38 δ1 for PointDiT-L affine) when bf16 changes a few
   Molmo3 answers (section 8.3). Compare averages over frames, not single frames.
+
+## 9. Fusion review and offline replay (2026-12-13)
+
+The GPU-B rows in section 8 contain scores for both raw MoGe and scaled MoGe on the same pixels.
+For each frame I selected the raw score when the fitted scale fell outside [0.5, 2], and the scaled
+score otherwise. This tests a decision rule using saved predictions. It requires no new inference.
+Scene-balanced means give each of the six scene IDs the same weight.
+
+| Rule | Frame δ1 ↑ | Frame AbsRel ↓ | Scene δ1 ↑ | Scene AbsRel ↓ |
+| --- | ---: | ---: | ---: | ---: |
+| Raw MoGe | 0.5292 | 0.2944 | 0.5455 | 0.2963 |
+| Median scale | 0.6767 | 0.4128 | 0.7115 | 0.3733 |
+| Fall back outside [0.5, 2] | 0.6968 | 0.3365 | 0.7133 | 0.3357 |
+
+The rule changes nine frames. All six affected outdoor frames are in scene 00022. Excluding that scene,
+δ1 drops from 0.7870 to 0.7737 under the rule. The [DIODE acquisition notes](https://diode-dataset.org/)
+explain why crops from one scan are correlated. These 100 images represent 20 scans. Keep the median in
+the app until a rule works on held-out scenes. The two machines repeat the same scenes.
+
+[What the Averages Hide](https://arxiv.org/abs/2611.20518) motivates checking individual scale failures.
+The median rescues 29 raw MoGe failures while introducing 10 new failures. The scale-aligned rows in
+sections 6 and 8 use median(gt) / median(map), a reference that need not maximize δ1. The old section 7
+comparison also restricted the fit to common scoring points. The updated evaluator fits all valid RGB
+and MoGe pairs before scoring. The historical table has not been recomputed.
+
+[FounRef](https://arxiv.org/abs/2609.29224) checks sparse measurements against a frozen prior.
+Its LiDAR measurements differ from Molmo3 predictions, which can agree on a wrong scale.
+The new evaluator tests three hypotheses for metric maps. The guard above is one. A second rejects log
+ratios beyond three scaled median absolute deviations (minimum tolerance 0.05) and uses the median
+remaining log ratio. A third shrinks that correction toward zero when support is low, dispersion is
+large, or the correction itself is extreme. The constants are experimental. These two new methods need
+the raw correspondences absent from the historical rows. [LIFT](https://arxiv.org/abs/2611.10729)
+suggests testing spatial corrections if residuals on held-out scenes show regional bias.
+
+Against the evaluator's assumed 60° reference, the GPU-B median horizontal FoV error is 5.92° for
+MoGe and 10.90° for Molmo3. Check real intrinsics and 3D placement before switching camera defaults.
+A shared point cloud now provides another way to check scene consistency. Its reprojection error measures
+image alignment and cannot establish metric accuracy.
