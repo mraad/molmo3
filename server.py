@@ -72,7 +72,7 @@ def load(name):
 
 
 load(args.model)
-app = FastAPI()
+app = FastAPI(version="0.1.1")
 # Keep recent counters so a queued client cannot mistake another grid for its own.
 progress = {"tokens": 0, "max_new_tokens": 0}
 recent_progress = {}
