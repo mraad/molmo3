@@ -24,14 +24,14 @@ The server runs on the GPU node `spark-c`. Your workstation opens the app throug
 2. Wait for the log line `loaded in <N>s` in `logs/server.log`.
 3. On the workstation, start the tunnel:
    ```bash
-   ssh -N -L 8000:127.0.0.1:8000 spark-c
+   ssh -N -L 8000:127.0.0.1:8000 spark3
    ```
 4. Open http://127.0.0.1:8000 in the browser.
 
 To stop the session:
 
 1. Press Ctrl-C in the tunnel terminal.
-2. Run `ssh spark-c tmux send-keys -t molmo3: C-c` on the workstation.
+2. Run `ssh spark3 tmux send-keys -t molmo3: C-c` on the workstation.
 
 ## 2. The screen
 
@@ -110,6 +110,8 @@ Select the row that describes the result you need. Enter the example text in **O
 6. Click **Run task**.
 7. Read the answer box.
 8. Click **2D image** to inspect the points on the photograph.
+
+For a single photo, **Trim bottom (%)** excludes a horizontal strip from the preview and all model inputs. For the Florence Duomo crowd, enter **12**, click **Apply**, then use the default **8×8** grid for **Detect depth**. Each change starts from the original photo and clears points and results. Apply **0** to restore the full photo. Cropping shifts the center of the frame and can change camera and depth estimates.
 
 For an optional depth surface:
 
@@ -227,7 +229,18 @@ Use `test-images/sk_motorcycle_left.png` and `sk_motorcycle_right.png` (a stereo
 
 **Result** (3.7 s): the click at (0.725, 0.31) in image 1 became (0.652, 0.31) in image 2: the same row, 54 px to the left. See Figure 6 in [`docs/index.html`](index.html#use-views).
 
-Only image 1 has a 3D scene. Other images show in the 2D view only.
+The original depth surface belongs to image 1. To build a shared sparse 3D scene from overlapping photos,
+choose **Reconstruct views**, then **Estimate scale**. Gold marks the first camera and blue marks the
+other cameras. The estimated distance between the first and last cameras depends on model predictions.
+Try **Notre-Dame · 2 views** with the bundled CC0 photos. On the Mac the two photos produced
+1,143 retained points with 0.33 px mean reprojection error. Molmo3-8B supplied seven depth matches.
+The 6.37 m estimate below has no surveyed reference. The photos overlap on only part of the façade.
+Use **Florence Duomo** for a separate single-image example.
+
+<img src="images/notre-dame-metric.png" width="780" alt="Notre-Dame example with a sparse façade point cloud and two camera frusta">
+
+[Photo credits](../test-images/SOURCES.md#landmark-photographs-bundled-with-the-app) ·
+[Seven-view castle walkthrough](../README.md#château-de-sceaux-example)
 
 ### 4.13 Track an object in a video
 

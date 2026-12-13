@@ -36,7 +36,7 @@ ap.add_argument("--host", default="127.0.0.1")
 ap.add_argument("--port", type=int, default=8001)
 args = ap.parse_args()
 
-model = MoGeModel.from_pretrained(hf_hub_download("Ruicheng/moge-3-vitl", "model.pt")).to("cuda").eval()
+model = MoGeModel.from_pretrained(hf_hub_download("Ruicheng/moge-3-vitl", "model.pt", revision="184008f877d7ad1ad4c2cd2182a9bd1f63d0e5be")).to("cuda").eval()
 app = FastAPI()
 
 

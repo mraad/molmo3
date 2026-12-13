@@ -19,6 +19,7 @@ import argparse, base64, glob, io, json, math, os, statistics
 
 import numpy as np
 import requests
+from eval_io import run_id, save
 from matplotlib import colormaps
 from PIL import Image
 
@@ -26,9 +27,11 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--data", default="/opt/dlami/nvme/diode")
 ap.add_argument("--url", default="http://127.0.0.1:8000")
 ap.add_argument("--grid", type=int, default=6)
-ap.add_argument("--model", default="8B")
+ap.add_argument("--model", choices=("4B", "8B"), default="8B")
 ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "results", "depth-input-eval"))
 a = ap.parse_args()
+if not 2 <= a.grid <= 32:
+    ap.error("grid must be 2..32")
 PROMPT = "What is the depth of {points}?"
 LEGEND = {"gray": "white is {near:.1f} m and black is {far:.1f} m", "turbo": "dark blue is {near:.1f} m and dark red is {far:.1f} m"}
 METHODS = ("rgb", "gray", "turbo", "moge", "moge_s")
@@ -47,7 +50,7 @@ def picture(dmap, kind):
 
 def ask(pngs, prompt, grid):
     r = requests.post(f"{a.url}/api/generate", files=[("image", (f"{i}.png", p, "image/png")) for i, p in enumerate(pngs)],
-                      data={"prompt": prompt, "model": a.model, "points": json.dumps(grid), "max_new_tokens": 64 + len(grid) * 24},
+                      data={"prompt": prompt, "model": a.model, "points": json.dumps(grid), "chunk": 36, "max_new_tokens": 64 + min(len(grid), 36) * 24},
                       timeout=900)
     r.raise_for_status()
     # Answers come back sorted by position, so match each to its grid cell.
@@ -70,6 +73,8 @@ def frame(path):
     dd = requests.post(f"{a.url}/api/dense_depth", files={"image": ("f.png", png, "image/png")}, timeout=300)
     dd.raise_for_status()
     dd = dd.json()
+    if dd.get("relative") or "error" in dd:
+        raise RuntimeError(dd.get("error", "expected a metric depth map"))
     dmap = np.frombuffer(base64.b64decode(dd["depth"]), np.float16).reshape(dd["h"], dd["w"]).astype(np.float32)
     n = a.grid
     grid = [{"x_norm": (i + 0.5) / n, "y_norm": (j + 0.5) / n} for j in range(n) for i in range(n)]
@@ -85,13 +90,15 @@ def frame(path):
     row["answered"] = {k: len(v) for k, v in ans.items()}
     # Ground truth and MoGe at each grid point (nearest pixel), then the cells every method covers.
     cell = lambda m, k: m[min(int((k // n + 0.5) / n * m.shape[0]), m.shape[0] - 1), min(int((k % n + 0.5) / n * m.shape[1]), m.shape[1] - 1)]
+    # Fit before intersecting with laser coverage or the other prompting conditions.
+    ratios = [d / cell(dmap, k) for k, d in ans["rgb"].items() if cell(dmap, k) > 0]
     ks = [k for k in range(n * n) if cell(gmask, k) and cell(dmap, k) > 0 and all(k in v for v in ans.values())]
     row["points"] = len(ks)
     if len(ks) < 5:
         return row
     g, m = np.array([cell(gt, k) for k in ks], float), np.array([cell(dmap, k) for k in ks], float)
     pred = {k: np.array([v[i] for i in ks], float) for k, v in ans.items()}
-    pred.update(moge=m, moge_s=m * np.median(pred["rgb"] / m))
+    pred.update(moge=m, moge_s=m * np.median(ratios))
     for k in METHODS:
         row[k] = score(pred[k], g)
     row["follow"] = {k: float(np.median(np.abs(pred[k] - m) / m)) for k in ("rgb", "gray", "turbo")}
@@ -118,7 +125,8 @@ assert _p[0, 0, 0] > 250 and _p[1, 0, 0] < 5 and _p[1, 1, 0] < 5 and 100 < _p[0,
 assert score(np.array([1., 2.]), np.array([1., 1.])) == {"delta1": 0.5, "abs_rel": 0.5}
 
 os.makedirs(a.out, exist_ok=True)
-rows_path = os.path.join(a.out, f"rows-{a.model}-grid{a.grid}.json")
+tag = run_id(a)
+rows_path = os.path.join(a.out, f"rows-{tag}.json")
 rows = json.load(open(rows_path)) if os.path.exists(rows_path) else []
 done = {r["frame"] for r in rows}
 paths = sorted(glob.glob(os.path.join(a.data, "*/*/*/*/*_depth.npy")) or glob.glob(os.path.join(a.data, "*/*/*/*_depth.npy")))
@@ -128,9 +136,8 @@ for i, p in enumerate(paths):
         continue
     r = frame(p)
     rows.append(r)
-    json.dump(rows, open(rows_path + ".tmp", "w"), indent=1)
-    os.replace(rows_path + ".tmp", rows_path)  # a stop mid-write leaves the old checkpoint, not a truncated one
+    save(rows_path, rows)
     print(f"{i + 1:3d}/{len(paths)} {r['scene']:7s} pts {r['points']:2d}  δ1: " + " ".join(f"{k} {r[k]['delta1']:.2f}" for k in METHODS if k in r), flush=True)
 s = summary(rows)
-json.dump(s, open(os.path.join(a.out, f"summary-{a.model}-grid{a.grid}.json"), "w"), indent=1)
+save(os.path.join(a.out, f"summary-{tag}.json"), s)
 print(json.dumps(s, indent=1))

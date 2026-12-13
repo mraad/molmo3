@@ -49,11 +49,27 @@
   <input type="file" id="file" accept="image/*,video/*" multiple aria-label="Upload 1 to 7 images, or one video">
   <div class="hint">1 to 7 images (views of one scene), or one video. A video is sampled at 2 frames per second, up to
     <input type="number" id="frames" min="2" max="128" value="32" aria-label="Maximum video frames"> frames.</div>
+  <div class="row">
+    <button class="alt" id="paris">Notre-Dame · 2 views</button>
+    <button class="alt" id="florence">Florence Duomo</button>
+  </div>
+  <div class="hint" id="credit" hidden></div>
+  <form id="trimControls" hidden>
+    <div class="row">
+      <label for="trim">Trim bottom (%)</label>
+      <input type="number" id="trim" min="0" max="99" value="0" required>
+      <button id="applyTrim" class="alt">Apply</button>
+    </div>
+    <div class="hint">For the Duomo, try 12% with an 8×8 depth grid. Use 0% to restore. Changing the crop clears points and results.</div>
+  </form>
   <select id="viewSel" hidden aria-label="Image or video frame shown"></select>
   <canvas id="preview" width="360" height="240" aria-label="Image preview. Click to add input points."></canvas>
-  <div class="hint">Click the image to add input points (used by the "clicked points" tasks). Image 1 owns the 3D scene. Other images and video frames show in the 2D view.</div>
+  <div class="hint">Click the image to add input points (used by the "clicked points" tasks). Image 1 owns the 3D scene. For a shared 3D point cloud, select overlapping photos taken from different positions and choose Reconstruct views.</div>
   <div class="row"><button id="clearPts" class="alt">Clear points</button><button id="clearRes" class="alt">Clear results</button></div>
 
+  <button id="reconstruct" hidden>Reconstruct views</button>
+  <button id="scaleCloud" hidden>Estimate scale</button>
+  <div id="cloudInfo" aria-live="polite"></div>
   <label for="model">Model (the server loads a model on its first use)</label>
   <select id="model"><option selected>8B</option><option>4B</option></select>
   <label for="task">Task</label>
@@ -68,6 +84,7 @@
   <div class="row"><input type="number" id="grid" min="2" max="32" value="8"><button id="depth">Detect depth</button></div>
   <div class="hint">Molmo3 gives metric depth at points, not a dense map. "Detect depth" asks for the camera FoV, then the depth at an N×N grid, and builds a surface from those samples. About 1.1 s per point (8B) or 0.7 s (4B) on spark-c; the bar shows the progress.</div>
 
+  <div id="previewNote" hidden>MoGe preview · waiting for Molmo3 calibration</div>
   <div id="status"></div>
   <progress id="depthBar" max="1" hidden></progress>
   <div id="answer"></div>
