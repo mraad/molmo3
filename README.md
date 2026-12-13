@@ -30,7 +30,8 @@ A small pixel reprojection error indicates alignment across photos. It cannot va
 `POST /api/reconstruct` accepts repeated `image` fields under the same upload limits as generation.
 The server corrects orientation and limits the long edge to 1600 px. It runs [COLMAP](https://github.com/colmap/colmap)
 on CPU via `sfm.py`. The first use needs `uv` on PATH and network access to install PyCOLMAP 4.2.1
-in a separate Python 3.12 environment. The photos stay local and the temporary reconstruction is
+in a separate Python 3.12 environment. PyCOLMAP 4.2.1 has wheels only for Linux x86_64, macOS arm64
+and Windows, so on Linux aarch64 (DGX Spark) the install fails and the endpoint returns 503. The photos stay local and the temporary reconstruction is
 removed after the request. The response includes relative XYZ points, RGB colors, camera centers and
 corner rays in the first camera frame, normalized first-view observations with relative Z, and mean
 reprojection error in resized pixels. The viewer keeps points with reprojection error at most 2 px.
