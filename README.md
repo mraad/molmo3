@@ -94,6 +94,10 @@ Options: `--port`, `--host`, `--max-crops 24` (the card's eval setting; slower),
 names it (under the global lock) and stays loaded. `MODELS` in `server.py` pins each repo to a commit (8B `c142d44…`,
 4B `59552be…`), which also pins the remote model code that `trust_remote_code` runs. There is no `--revision` flag.
 
+When testing over an SSH tunnel, use `tests/e2e.py --dense --skip-phone` to omit the private
+kitchen photograph. The remaining default images are public or synthetic. A custom positional
+image is still sent to the server.
+
 ## Dense depth sidecar (optional, Linux + NVIDIA)
 
 Step-by-step setup, use, and before/after results: [`docs/DENSE_DEPTH.md`](docs/DENSE_DEPTH.md).

@@ -217,10 +217,11 @@ def methods(rows):
 def summary(rows):
     out = {}
     for scene in ("indoor", "outdoor", "all"):
-        grp = [r for r in rows if "idw" in r and scene in ("all", r["scene"])]
-        if not grp:
+        attempted = [r for r in rows if scene in ("all", r["scene"])]
+        if not attempted:
             continue
-        s: dict = {"n": len(grp), "frames_without_score": sum(1 for r in rows if "idw" not in r and scene in ("all", r["scene"]))}
+        grp = [r for r in attempted if "idw" in r]
+        s: dict = {"n": len(grp), "frames_without_score": len(attempted) - len(grp)}
         for k in methods(grp):
             s[k] = {m: round(statistics.mean(r[k][m] for r in grp), 3) for m in ("abs_rel", "delta1")}
             s[k]["fail_rate"] = round(sum(r[k]["delta1"] < 0.5 for r in grp) / len(grp), 3)  # arXiv 2611.20518: fail = δ1 < 0.5
@@ -228,17 +229,17 @@ def summary(rows):
         for k in dict.fromkeys(k for r in grp for k in r if k.endswith("_points_abs_rel")):
             v = [r[k] for r in grp if k in r]
             s[k + "_median"] = round(statistics.median(v), 3) if v else None
-        s["molmo_point_coverage"] = round(statistics.mean(r["molmo_points"] / r["grid"] for r in grp), 3)
-        s["molmo_seconds_mean"] = round(statistics.mean(r["molmo_s"] for r in grp), 2)
+        s["molmo_point_coverage"] = round(statistics.mean(r["molmo_points"] / r["grid"] for r in attempted), 3)
+        s["molmo_seconds_mean"] = round(statistics.mean(r["molmo_s"] for r in attempted), 2)
         for name in DENSE:
-            v = [r[f"{name}_seconds"] for r in grp if f"{name}_seconds" in r]
+            v = [r[f"{name}_seconds"] for r in attempted if f"{name}_seconds" in r]
             s[f"{name}_seconds_mean"] = round(statistics.mean(v), 3) if v else None
         groups = sorted({r["frame"].split("_")[0] for r in grp})
         s["scene_balanced"] = {k: {m: round(statistics.mean(
             statistics.mean(r[k][m] for r in grp if r["frame"].split("_")[0] == group)
             for group in groups), 4) for m in ("delta1", "abs_rel")} for k in methods(grp)}
         for key in ("molmo_hfov", *(name + "_hfov" for name in DENSE)):
-            errors = [abs(r[key] - r["gt_hfov"]) for r in grp if r.get(key)]
+            errors = [abs(r[key] - r["gt_hfov"]) for r in attempted if r.get(key)]
             if errors:
                 s[key + "_median_error"] = round(statistics.median(errors), 3)
         out[scene] = s

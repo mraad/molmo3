@@ -358,3 +358,56 @@ Against the evaluator's assumed 60° reference, the GPU-B median horizontal FoV 
 MoGe and 10.90° for Molmo3. Check real intrinsics and 3D placement before switching camera defaults.
 A shared point cloud now provides another way to check scene consistency. Its reprojection error measures
 image alignment and cannot establish metric accuracy.
+
+## 10. Testing the scale correction on both models (2026-12-13)
+
+We reran the same 100 DIODE images on eight RTX PRO 6000 GPUs. Four workers per model
+processed disjoint quarters of the images, with the same split for both models. Each request used
+a 6×6 grid, one chunk of 36 points and a separate FoV request. The workers shared one MoGe-3 L
+sidecar. We used the [checkpoint containing model.pt](https://huggingface.co/Ruicheng/moge-3-vitl/tree/184008f877d7ad1ad4c2cd2182a9bd1f63d0e5be).
+The [rows and summaries](../results/depth-eval-fusion/) record scores for every variant.
+Each comparison uses the same pixels within a model. Valid pixels and scored frames can differ
+between models. Point coverage counts every attempt.
+
+| Model | Scored frames | Valid grid points | Rule | δ1 ↑ | AbsRel ↓ | Frames with δ1 below 0.5 |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| 8B | 100 | 3,547 / 3,600 | Median | 0.6763 | 0.4140 | 30 |
+| 8B | 100 | 3,547 / 3,600 | Weighted | 0.7588 | 0.2837 | 20 |
+| 4B | 95 | 3,420 / 3,600 | Median | 0.6230 | 0.4881 | 31 |
+| 4B | 95 | 3,420 / 3,600 | Weighted | 0.7472 | 0.2594 | 19 |
+
+Five outdoor frames had no valid 4B points and are excluded from both 4B accuracy rows.
+If those count as failures, weighted 4B fails on 24 of 100 images. The weighted correction improved
+indoor δ1 from 0.776 to 0.800 for 8B and from 0.752 to 0.806 for 4B. Outdoors the corresponding
+changes were 0.576 to 0.718 and 0.479 to 0.683. These results reuse the six scenes that informed
+the hypothesis. Validate the constants on new scenes before changing the default.
+
+The 8B weighted correction improved δ1 on 77 frames, hurt 21 and tied on two.
+Excluding scene 00022, δ1 rose from 0.786 to 0.808 for 8B and from 0.770 to 0.808 for 4B.
+Scene 00019 regressed for both models (8B 0.738 to 0.667, 4B 0.773 to 0.660).
+With equal weight per scene, 8B δ1 rose from 0.711 to 0.760 and 4B from 0.683 to 0.752.
+On the same 8B frames the simpler guard reached 0.696 overall and outlier rejection alone
+reached 0.674. Shrinking uncertain scale corrections toward MoGe contributed the largest gain.
+Raw MoGe still has lower outdoor 8B AbsRel (0.371 versus 0.421 weighted).
+
+All 200 rows matched exactly after offline replay. Cached predictions are ignored by Git.
+For the full runs we combined the four workers' caches per model under the default settings
+for `tests/depth_eval.py --data /opt/dlami/nvme/diode --model 8B --out results/depth-eval-fusion --replay`
+and repeated with `--model 4B`. A fresh checkout needs a live run without `--replay` first.
+
+### Speed and coverage
+
+On a second machine we ran the 8B model on one RTX PRO 6000 with MoGe on another.
+We chose the middle frame of each scene after sorting filenames, six frames total.
+The [chunk comparison](../results/depth-eval-fusion/chunks/) uses median elapsed time for
+the FoV and grid calls. The server balances the chunks, so a limit of 16 yields three chunks of 12.
+
+| Chunk limit | Seconds | Valid points / 216 | Median-rule δ1 ↑ | AbsRel ↓ |
+| ---: | ---: | ---: | ---: | ---: |
+| 36 | 8.57 | 211 | 0.719 | 0.471 |
+| 24 | 4.90 | 211 | 0.721 | 0.495 |
+| 16 | 3.69 | 204 | 0.729 | 0.489 |
+| 8 | 3.50 | 209 | 0.720 | 0.486 |
+
+Smaller chunks reduced latency but changed the predictions. A larger comparison on identical scoring
+pixels is needed because changing point coverage changes the evaluation mask.

@@ -46,6 +46,9 @@ with TemporaryDirectory() as tmp:
 
     with patch("requests.post", side_effect=respond) as post:
         first = run("depth_eval.py")
+        missed = dict(scene="indoor", molmo_points=0, grid=9, molmo_s=1)
+        stats = first["summary"](first["rows"] + [missed])["all"]
+        assert stats["frames_without_score"] == 1 and stats["molmo_point_coverage"] == .5
         assert first["rows"][0]["moge_s"]["abs_rel"] == 0
         assert first["s"]["all"]["scene_balanced"]["moge_robust"]["delta1"] == 1
         assert run("depth_eval.py", "--model", "4B")["tag"] != first["tag"]

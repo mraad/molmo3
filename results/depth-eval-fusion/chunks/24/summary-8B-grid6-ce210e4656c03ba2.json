@@ -1,0 +1,311 @@
+{
+ "indoor": {
+  "n": 3,
+  "frames_without_score": 0,
+  "idw": {
+   "abs_rel": 0.148,
+   "delta1": 0.774,
+   "fail_rate": 0.333,
+   "median_abs_log_scale": 0.112
+  },
+  "moge": {
+   "abs_rel": 0.177,
+   "delta1": 0.551,
+   "fail_rate": 0.333,
+   "median_abs_log_scale": 0.189
+  },
+  "moge_guard": {
+   "abs_rel": 0.158,
+   "delta1": 0.825,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.075
+  },
+  "moge_robust": {
+   "abs_rel": 0.158,
+   "delta1": 0.825,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.075
+  },
+  "moge_weighted": {
+   "abs_rel": 0.1,
+   "delta1": 0.906,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.079
+  },
+  "moge_s": {
+   "abs_rel": 0.158,
+   "delta1": 0.825,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.075
+  },
+  "moge_ab": {
+   "abs_rel": 0.123,
+   "delta1": 0.849,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.093
+  },
+  "moge_oracle_s": {
+   "abs_rel": 0.067,
+   "delta1": 0.94,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.0
+  },
+  "moge_oracle_ab": {
+   "abs_rel": 0.031,
+   "delta1": 0.981,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.009
+  },
+  "molmo_points_abs_rel_median": 0.088,
+  "moge_points_abs_rel_median": 0.173,
+  "molmo_point_coverage": 1.0,
+  "molmo_seconds_mean": 4.88,
+  "moge_seconds_mean": 0.534,
+  "scene_balanced": {
+   "idw": {
+    "delta1": 0.7745,
+    "abs_rel": 0.1476
+   },
+   "moge": {
+    "delta1": 0.5509,
+    "abs_rel": 0.1774
+   },
+   "moge_guard": {
+    "delta1": 0.8248,
+    "abs_rel": 0.1581
+   },
+   "moge_robust": {
+    "delta1": 0.8248,
+    "abs_rel": 0.158
+   },
+   "moge_weighted": {
+    "delta1": 0.906,
+    "abs_rel": 0.1001
+   },
+   "moge_s": {
+    "delta1": 0.8248,
+    "abs_rel": 0.1581
+   },
+   "moge_ab": {
+    "delta1": 0.8489,
+    "abs_rel": 0.1228
+   },
+   "moge_oracle_s": {
+    "delta1": 0.9395,
+    "abs_rel": 0.0667
+   },
+   "moge_oracle_ab": {
+    "delta1": 0.9809,
+    "abs_rel": 0.0312
+   }
+  },
+  "molmo_hfov_median_error": 10.07,
+  "moge_hfov_median_error": 3.181
+ },
+ "outdoor": {
+  "n": 3,
+  "frames_without_score": 0,
+  "idw": {
+   "abs_rel": 0.865,
+   "delta1": 0.574,
+   "fail_rate": 0.333,
+   "median_abs_log_scale": 0.106
+  },
+  "moge": {
+   "abs_rel": 0.18,
+   "delta1": 0.903,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.101
+  },
+  "moge_guard": {
+   "abs_rel": 0.127,
+   "delta1": 0.936,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.031
+  },
+  "moge_robust": {
+   "abs_rel": 0.835,
+   "delta1": 0.618,
+   "fail_rate": 0.333,
+   "median_abs_log_scale": 0.031
+  },
+  "moge_weighted": {
+   "abs_rel": 0.136,
+   "delta1": 0.931,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.023
+  },
+  "moge_s": {
+   "abs_rel": 0.832,
+   "delta1": 0.618,
+   "fail_rate": 0.333,
+   "median_abs_log_scale": 0.031
+  },
+  "moge_ab": {
+   "abs_rel": 0.814,
+   "delta1": 0.611,
+   "fail_rate": 0.333,
+   "median_abs_log_scale": 0.026
+  },
+  "moge_oracle_s": {
+   "abs_rel": 0.114,
+   "delta1": 0.937,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.0
+  },
+  "moge_oracle_ab": {
+   "abs_rel": 0.246,
+   "delta1": 0.634,
+   "fail_rate": 0.333,
+   "median_abs_log_scale": 0.038
+  },
+  "molmo_points_abs_rel_median": 0.039,
+  "moge_points_abs_rel_median": 0.11,
+  "molmo_point_coverage": 0.954,
+  "molmo_seconds_mean": 5.07,
+  "moge_seconds_mean": 0.536,
+  "scene_balanced": {
+   "idw": {
+    "delta1": 0.5736,
+    "abs_rel": 0.8651
+   },
+   "moge": {
+    "delta1": 0.9032,
+    "abs_rel": 0.1796
+   },
+   "moge_guard": {
+    "delta1": 0.9357,
+    "abs_rel": 0.1265
+   },
+   "moge_robust": {
+    "delta1": 0.6176,
+    "abs_rel": 0.8345
+   },
+   "moge_weighted": {
+    "delta1": 0.9307,
+    "abs_rel": 0.1359
+   },
+   "moge_s": {
+    "delta1": 0.6177,
+    "abs_rel": 0.8316
+   },
+   "moge_ab": {
+    "delta1": 0.6111,
+    "abs_rel": 0.8137
+   },
+   "moge_oracle_s": {
+    "delta1": 0.9365,
+    "abs_rel": 0.1136
+   },
+   "moge_oracle_ab": {
+    "delta1": 0.6337,
+    "abs_rel": 0.2461
+   }
+  },
+  "molmo_hfov_median_error": 8.77,
+  "moge_hfov_median_error": 13.86
+ },
+ "all": {
+  "n": 6,
+  "frames_without_score": 0,
+  "idw": {
+   "abs_rel": 0.506,
+   "delta1": 0.674,
+   "fail_rate": 0.333,
+   "median_abs_log_scale": 0.109
+  },
+  "moge": {
+   "abs_rel": 0.179,
+   "delta1": 0.727,
+   "fail_rate": 0.167,
+   "median_abs_log_scale": 0.166
+  },
+  "moge_guard": {
+   "abs_rel": 0.142,
+   "delta1": 0.88,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.039
+  },
+  "moge_robust": {
+   "abs_rel": 0.496,
+   "delta1": 0.721,
+   "fail_rate": 0.167,
+   "median_abs_log_scale": 0.053
+  },
+  "moge_weighted": {
+   "abs_rel": 0.118,
+   "delta1": 0.918,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.049
+  },
+  "moge_s": {
+   "abs_rel": 0.495,
+   "delta1": 0.721,
+   "fail_rate": 0.167,
+   "median_abs_log_scale": 0.053
+  },
+  "moge_ab": {
+   "abs_rel": 0.468,
+   "delta1": 0.73,
+   "fail_rate": 0.167,
+   "median_abs_log_scale": 0.059
+  },
+  "moge_oracle_s": {
+   "abs_rel": 0.09,
+   "delta1": 0.938,
+   "fail_rate": 0.0,
+   "median_abs_log_scale": 0.0
+  },
+  "moge_oracle_ab": {
+   "abs_rel": 0.139,
+   "delta1": 0.807,
+   "fail_rate": 0.167,
+   "median_abs_log_scale": 0.014
+  },
+  "molmo_points_abs_rel_median": 0.066,
+  "moge_points_abs_rel_median": 0.162,
+  "molmo_point_coverage": 0.977,
+  "molmo_seconds_mean": 4.98,
+  "moge_seconds_mean": 0.535,
+  "scene_balanced": {
+   "idw": {
+    "delta1": 0.674,
+    "abs_rel": 0.5063
+   },
+   "moge": {
+    "delta1": 0.7271,
+    "abs_rel": 0.1785
+   },
+   "moge_guard": {
+    "delta1": 0.8803,
+    "abs_rel": 0.1423
+   },
+   "moge_robust": {
+    "delta1": 0.7212,
+    "abs_rel": 0.4963
+   },
+   "moge_weighted": {
+    "delta1": 0.9184,
+    "abs_rel": 0.118
+   },
+   "moge_s": {
+    "delta1": 0.7213,
+    "abs_rel": 0.4949
+   },
+   "moge_ab": {
+    "delta1": 0.73,
+    "abs_rel": 0.4683
+   },
+   "moge_oracle_s": {
+    "delta1": 0.938,
+    "abs_rel": 0.0901
+   },
+   "moge_oracle_ab": {
+    "delta1": 0.8073,
+    "abs_rel": 0.1386
+   }
+  },
+  "molmo_hfov_median_error": 9.42,
+  "moge_hfov_median_error": 10.002
+ }
+}

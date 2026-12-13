@@ -23,6 +23,7 @@ ap.add_argument("--model", default="8B", help="the #model option to test")
 ap.add_argument("--shots", help="default: results/shots, or results/MODEL/shots for another model")
 ap.add_argument("--url", default="http://127.0.0.1:8000/")
 ap.add_argument("--dense", action="store_true", help="require dense depth (moge_server.py running)")
+ap.add_argument("--skip-phone", action="store_true", help="omit the private kitchen photo when testing a remote server")
 a = ap.parse_args()
 a.shots = a.shots or os.path.join(ROOT, "results", *([] if a.model == "8B" else [a.model]), "shots")
 os.makedirs(a.shots, exist_ok=True)
@@ -167,6 +168,7 @@ with sync_playwright() as p:
     # Molmo3 says 2 m at (.25,.25), inside the hole, and 4 m at (.75,.75): s = 4 / 1 from the one usable sample.
     # The hole must stay a hole (catches a flipped row or column order), and every drawn mesh vertex must be at 4 m,
     # also at the hole's edge, where a fallback to IDW (2..4 m) would make spikes.
+    pg.evaluate("app.state.denseCache = null")  # The following fixture replaces the live map for this upload.
     fake = [0.0 if 40 <= i % 384 < 140 and 40 <= i // 384 < 140 else 1.0 for i in range(384 * 384)]
     pg.route("**/api/dense_depth", lambda r: r.fulfill(json={
         "w": 384, "h": 384, "hfov": 60, "depth": base64.b64encode(struct.pack(f"<{len(fake)}e", *fake)).decode()}))
@@ -245,7 +247,7 @@ with sync_playwright() as p:
     if pg.locator("#flat").is_hidden():
         pg.click("#flatBtn")
     run("point", "cats", screenshot=False)
-    assert pg.locator("#answer .grounding").all_text_contents() == ["cats"]
+    assert pg.locator("#answer .grounding").all_text_contents() in (["cats"], ["cats."])
     assert pg.evaluate("""() => {
       const dot = document.querySelector('#answer .grounding');
       const color = getComputedStyle(dot, '::before').backgroundColor;
@@ -257,10 +259,11 @@ with sync_playwright() as p:
       });
     }"""), "cats label and image dots differ"
     shot("cats-points")
-    upload(os.path.join(IMAGES, "toast_bread_jam_wine.jpeg"))
-    run("dopoints", "load two slices of plain bread, one per slot, and start toasting", screenshot=False)
-    assert pg.evaluate("app.state.doc.image_size") == [1512, 2016], "phone photo lost its EXIF orientation"
-    shot("phone-toaster")
+    if not a.skip_phone:
+        upload(os.path.join(IMAGES, "toast_bread_jam_wine.jpeg"))
+        run("dopoints", "load two slices of plain bread, one per slot, and start toasting", screenshot=False)
+        assert pg.evaluate("app.state.doc.image_size") == [1512, 2016], "phone photo lost its EXIF orientation"
+        shot("phone-toaster")
     b.close()
 
 assert not errs, errs

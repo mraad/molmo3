@@ -148,3 +148,11 @@ Not in scope: Apollo-Spatial-VLM (revisit after the gate; its torch 2.14.1 pin m
   No surveyed baseline is available for either example.
 - Both spark-c and gpu-c failed DNS resolution. No remote deployment, live MoGe, new DIODE inference or 4B run.
   Keep the tested median default pending held-out evaluation of the new estimators and camera alternatives.
+
+### Temporary CUDA validation (2026-12-13)
+
+- [x] Verify the pinned MoGe checkpoint URL, match its hash to both caches and serve a 384×256 test map.
+- [x] Pass API smoke and Chrome --dense --skip-phone on 8B and 4B. Kept the private phone photograph local.
+- [x] Run 100 DIODE frames per model and reproduce all 200 rows offline. Count missing predictions in coverage.
+- [x] Compare chunk limits 8, 16, 24 and 36 on six frames. Record tradeoffs in docs/LITERATURE.md section 10.
+- [x] Retrieve results, close tunnels, release GPUs and remove both isolated workspaces. No deployment.
