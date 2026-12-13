@@ -14,7 +14,7 @@ MODEL=4B ./smoke.sh; tests/e2e.py --model 4B   # the same on 4B -> results/4B/ (
 tests/e2e.py IMAGE --url http://host:port/
 ```
 
-- GPU serving runs on `spark-c` (DGX Spark GB10, aarch64, CUDA 13; pinned torch resolves to 2.11.0+cu130 and works). Run it in tmux `molmo3` with `PATH=$HOME/.local/bin:$PATH` (uv is not on the non-login PATH) and `HF_MODULES_CACHE=$HOME/GWorkspace/molmo3/.hf_modules` (the default modules dir there is root-owned), log to `logs/server.log`, reach it with `ssh -N -L 8000:127.0.0.1:8000 spark-c`. Full steps: README / `docs/index.html`.
+- GPU serving runs on `spark-c`, reached as ssh host `spark3` since 2026-12-13 (DGX Spark GB10, aarch64, CUDA 13; pinned torch resolves to 2.11.0+cu130 and works). Run it in tmux `molmo3` with `PATH=$HOME/.local/bin:$PATH` (uv is not on the non-login PATH) and `HF_MODULES_CACHE=$HOME/GWorkspace/molmo3/.hf_modules` (the default modules dir there is root-owned), log to `logs/server.log`, reach it with `ssh -N -L 8000:127.0.0.1:8000 spark3`. Full steps: README / `docs/index.html`.
 - There is no build, lint or unit-test step. Every test needs the real model, so start `./server.py` with `run_in_background` and stop it when done.
 - No single-test switch. To try one prompt, curl the endpoint (use `--form-string` for text):
   `curl -sf -F image=@test-images/sk_coffee.png --form-string "prompt=Point to the spoon." http://127.0.0.1:8000/api/generate`

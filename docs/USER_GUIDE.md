@@ -24,14 +24,14 @@ The server runs on the GPU node `spark-c`. Your workstation opens the app throug
 2. Wait for the log line `loaded in <N>s` in `logs/server.log`.
 3. On the workstation, start the tunnel:
    ```bash
-   ssh -N -L 8000:127.0.0.1:8000 spark-c
+   ssh -N -L 8000:127.0.0.1:8000 spark3
    ```
 4. Open http://127.0.0.1:8000 in the browser.
 
 To stop the session:
 
 1. Press Ctrl-C in the tunnel terminal.
-2. Run `ssh spark-c tmux send-keys -t molmo3: C-c` on the workstation.
+2. Run `ssh spark3 tmux send-keys -t molmo3: C-c` on the workstation.
 
 ## 2. The screen
 

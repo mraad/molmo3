@@ -53,14 +53,14 @@ uv run tests/landmark.py --sceaux
 
 ## GPU node (spark-c)
 
-`spark-c` (DGX Spark, GB10, CUDA 13) serves the model and the app; open it through an SSH tunnel:
+`spark-c` (ssh host `spark3` since 2026-12-13; DGX Spark, GB10, CUDA 13) serves the model and the app; open it through an SSH tunnel:
 
 ```bash
-rsync -a --exclude .git --exclude data --exclude results --exclude .DS_Store --exclude .claude ./ spark-c:GWorkspace/molmo3/
-ssh spark-c 'cd ~/GWorkspace/molmo3 && mkdir -p logs && tmux new-session -d -s molmo3 \
+rsync -a --exclude .git --exclude data --exclude results --exclude .DS_Store --exclude .claude --exclude __pycache__ --exclude logs ./ spark3:GWorkspace/molmo3/
+ssh spark3 'cd ~/GWorkspace/molmo3 && mkdir -p logs && tmux new-session -d -s molmo3 \
   "PATH=\$HOME/.local/bin:\$PATH HF_MODULES_CACHE=\$HOME/GWorkspace/molmo3/.hf_modules ./server.py 2>&1 | tee logs/server.log"'
-ssh -N -L 8000:127.0.0.1:8000 spark-c   # then open http://127.0.0.1:8000; smoke.sh and tests/e2e.py work unchanged
-ssh spark-c tmux kill-session -t molmo3 # stop
+ssh -N -L 8000:127.0.0.1:8000 spark3   # then open http://127.0.0.1:8000; smoke.sh and tests/e2e.py work unchanged
+ssh spark3 tmux kill-session -t molmo3 # stop
 ```
 
 `HF_MODULES_CACHE` is needed there because `~/.cache/huggingface/modules` belongs to root on that node.

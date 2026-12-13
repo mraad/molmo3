@@ -227,12 +227,12 @@ The app appends the known FoV to the 3D box prompt, for example <code>Find the 3
 <p class="caution">Do not loosen the version pins or change the commits in <code>MODELS</code>. With transformers 5.26 the model loads, but every answer decodes as <code>&lt; 9 9 9 ...</code>. Newer transitive packages (for example <code>kernels</code>) break transformers 5.5.3 at import.</p>
 
 <h2 id="installation">4. Installation</h2>
-<p>The GPU node <code>spark-c</code> runs the server. The server also serves the app. Your workstation opens the app through an SSH tunnel. The server listens only on <code>127.0.0.1</code> of <code>spark-c</code>.</p>
+<p>The GPU node <code>spark-c</code> runs the server. The server also serves the app. Your workstation opens the app through an SSH tunnel. The server listens only on <code>127.0.0.1</code> of <code>spark-c</code>. Since 2026-12-13 its SSH host name is <code>spark3</code>; older results still say spark-c.</p>
 <h3 id="install-spark-c">4.1 Server on spark-c (GPU)</h3>
 <ol>
   <li>On the workstation, copy the project to <code>spark-c</code>:
-<pre><code>rsync -a --exclude .git --exclude results --exclude .DS_Store --exclude .claude ./ spark-c:GWorkspace/molmo3/</code></pre></li>
-  <li>Open a shell on the node: <code>ssh spark-c</code>.</li>
+<pre><code>rsync -a --exclude .git --exclude results --exclude .DS_Store --exclude .claude --exclude __pycache__ --exclude logs ./ spark3:GWorkspace/molmo3/</code></pre></li>
+  <li>Open a shell on the node: <code>ssh spark3</code>.</li>
   <li>Go to the project folder: <code>cd ~/GWorkspace/molmo3</code>.</li>
   <li>Make the log folder: <code>mkdir -p logs</code>.</li>
   <li>Start the server in a tmux session:
@@ -246,13 +246,13 @@ The app appends the known FoV to the 3D box prompt, for example <code>Find the 3
 <p class="caution">Set <code>HF_MODULES_CACHE</code> on spark-c. The default folder <code>~/.cache/huggingface/modules</code> belongs to root on that node. Without the setting, the server stops with <code>PermissionError: [Errno 13]</code>.</p>
 <h3 id="install-tunnel">4.2 Open the app through the tunnel</h3>
 <ol>
-  <li>On the workstation, start the tunnel: <code>ssh -N -L 8000:127.0.0.1:8000 spark-c</code>.</li>
+  <li>On the workstation, start the tunnel: <code>ssh -N -L 8000:127.0.0.1:8000 spark3</code>.</li>
   <li>Open <code>http://127.0.0.1:8000</code> in the browser.</li>
 </ol>
 <p>The tests use the same URL, so they run unchanged through the tunnel.</p>
 <h3 id="install-stop">4.3 Stop the server</h3>
 <ol>
-  <li>Stop the tmux session: <code>ssh spark-c tmux kill-session -t molmo3</code>.</li>
+  <li>Stop the tmux session: <code>ssh spark3 tmux kill-session -t molmo3</code>.</li>
   <li>Stop the tunnel: press Ctrl-C in its terminal.</li>
 </ol>
 <h3 id="install-local">4.4 Server on the workstation (MPS or CUDA)</h3>
@@ -272,7 +272,7 @@ loaded in &lt;N&gt;s</code></pre>
 <p class="caution">Start the server with <code>env -u LD_LIBRARY_PATH</code>. If you do not, <code>import torch</code> stops and does not continue (see <a href="#troubleshooting">8</a>).</p>
 <ol>
   <li>On the workstation, copy the project to the node:
-<pre><code>rsync -a --exclude .git --exclude results --exclude .DS_Store --exclude .claude ./ gpu-c:molmo3/</code></pre></li>
+<pre><code>rsync -a --exclude .git --exclude results --exclude .DS_Store --exclude .claude --exclude __pycache__ --exclude logs ./ gpu-c:molmo3/</code></pre></li>
   <li>Start the server in a tmux session:
 <pre><code>ssh gpu-c 'cd ~/molmo3 &amp;&amp; mkdir -p logs &amp;&amp; tmux new-session -d -s molmo3 \
   "env -u LD_LIBRARY_PATH PATH=\$HOME/.local/bin:\$PATH HF_HOME=/opt/dlami/nvme/molmo3-hf ./server.py 2&gt;&amp;1 | tee logs/server.log"'</code></pre></li>
@@ -473,7 +473,7 @@ The estimate can differ from the model's own depth. In the browser test, the spo
 <figcaption>Figure 6. "Multi-view point" on the stereo pair <code>sk_motorcycle_left.png</code> and <code>sk_motorcycle_right.png</code> (8B on spark-c, 3.7 s). The click was on the headlight in image 1 at (0.725, 0.31). The model put the point in image 2 at (0.652, 0.3125): the same row, 54 px to the left.</figcaption>
 </figure>
 <p><strong>Reconstruct views</strong> builds a separate sparse 3D scene from 2–7 overlapping photos.
-CPU PyCOLMAP estimates the cameras and points. Gold marks the first camera. Select <strong>Estimate scale</strong>
+CPU PyCOLMAP estimates the cameras and points. PyCOLMAP 4.2.1 has no Linux aarch64 wheel, so this does not run on spark-c (DGX Spark); the server returns 503 there. Gold marks the first camera. Select <strong>Estimate scale</strong>
 to ask Molmo3 for depths at matched features. The distance between cameras is an estimate.
 Try the bundled Notre-Dame pair or the optional <a href="../README.md#reconstruct-overlapping-photos">Château de Sceaux example</a>.</p>
 <figure><img src="images/notre-dame-metric.png" alt="Notre-Dame point cloud reconstructed from two photos">
