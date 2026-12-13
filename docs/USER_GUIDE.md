@@ -111,6 +111,8 @@ Select the row that describes the result you need. Enter the example text in **O
 7. Read the answer box.
 8. Click **2D image** to inspect the points on the photograph.
 
+For a single photo, **Trim bottom (%)** excludes a horizontal strip from the preview and all model inputs. For the Florence Duomo crowd, enter **12**, click **Apply**, then use the default **8×8** grid for **Detect depth**. Each change starts from the original photo and clears points and results. Apply **0** to restore the full photo. Cropping shifts the center of the frame and can change camera and depth estimates.
+
 For an optional depth surface:
 
 1. Set **Depth grid** to 6.

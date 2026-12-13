@@ -66,6 +66,29 @@ with sync_playwright() as pw:
     finish([1, 2, 4, 5])
     assert len(requests) == 2 and pg.evaluate("app.state.dense") is None
     assert "relative depth" in pg.inner_text("#answer")
+    pg.click("#florence")
+    pg.wait_for_function("app.state.imgs[0].height === 1651")
+    original = pg.evaluate_handle("app.state.files[0]")
+
+    def trim(percent, height):
+        pg.fill("#trim", str(percent))
+        pg.click("#applyTrim")
+        pg.wait_for_function("h => app.state.imgs[0].height === h", arg=height)
+        assert pg.evaluate("!app.state.depth.length && !app.state.denseCache && !app.state.fovKnown")
+
+    trim(12, 1453)
+    assert "Jebulon" in pg.inner_text("#credit")
+    dense["relative"] = False
+    with pg.expect_request("**/api/dense_depth") as sent:
+        start()
+    for req in (sent.value, pending[0].request):
+        assert b'filename="trimmed.jpg"' in req.post_data_buffer
+    finish([1, 2, 4, 5])
+    trim(50, 826)
+    trim(0, 1651)
+    assert pg.evaluate("file => app.state.files[0] === file", original)
+    pg.click("#paris")
+    pg.wait_for_selector("#trimControls", state="hidden")
     assert not errors, errors
     browser.close()
-print("Dense preview, median, cache, invalid depths and relative fallback passed")
+print("Dense preview, median, cache, invalid depths, relative fallback and photo trimming passed")

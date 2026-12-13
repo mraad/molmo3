@@ -94,11 +94,32 @@ function example(names, authors) {
   });
 }
 
-async function loadFiles(fs, authors) {
+let originalPhoto;
+$('trimControls').onsubmit = (event) => {
+  event.preventDefault();
+  const trim = +$('trim').value;
+  if (originalPhoto && trim !== originalPhoto.trim)
+    busy('Updating crop', () => loadFiles([originalPhoto.file], originalPhoto.authors, trim));
+};
+
+async function loadFiles(fs, authors, trim = 0) {
   const video = fs[0].type.startsWith('video/');
   if (!video && fs.length > MAX_IMAGES) throw fail(`Choose at most ${MAX_IMAGES} images.`);
+  const file = fs[0];
+  if (trim) {
+    const im = await createImageBitmap(file);
+    const cv = document.createElement('canvas');
+    cv.width = im.width; cv.height = Math.max(1, Math.round(im.height * (100 - trim) / 100));
+    cv.getContext('2d').drawImage(im, 0, 0);
+    const blob = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.97));
+    if (!blob) throw fail('Could not crop this image. Try a smaller photo.');
+    fs = [new File([blob], 'trimmed.jpg', { type: blob.type })];
+  }
   const { files, imgs, times = null } = video ? await sampleVideo(fs[0]) : { files: fs, imgs: await Promise.all(fs.map((f) => createImageBitmap(f))) };
   const W = imgs[0].width, H = imgs[0].height;
+  originalPhoto = !video && files.length === 1 ? { file, authors, trim } : null;
+  $('trimControls').hidden = !originalPhoto;
+  $('trim').value = trim;
   $('credit').hidden = !authors;
   $('credit').textContent = authors ? `CC0 · ${authors} · Wikimedia Commons` : '';
   leaveCloud(); clearGroup(cloud);
@@ -162,7 +183,7 @@ async function callModel(prompt, { points, maxTokens = 512, firstOnly, model = $
 
 async function busy(label, fn, keepCloud = false) {
   if (!keepCloud) leaveCloud();
-  const btns = [...document.querySelectorAll('#side button, #file')];
+  const btns = [...document.querySelectorAll('#side button, #file, #trim')];
   btns.forEach((b) => (b.disabled = true)); status(label + '…');
   try { await fn(); } catch (e) { status(e.message, true); if (!e.user) console.error(e); }
   finally { btns.forEach((b) => (b.disabled = false)); }
